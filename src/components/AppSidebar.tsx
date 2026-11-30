@@ -54,7 +54,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
-import { Permission, canAccessElevadores } from "@/lib/permissions";
+import { Permission, canAccessElevadores, canAccessAriiaTalk } from "@/lib/permissions";
 import { useAllowedTabs, type TabKey } from "@/hooks/useAllowedTabs";
 import {
   DropdownMenu,
@@ -158,6 +158,7 @@ export function AppSidebar() {
     : menuGroups.map((group) => ({
         ...group,
         items: group.items.filter((it) => {
+        if (it.tabKey === "ariiatalk") return canAccessAriiaTalk(user.role);
         if (it.tabKey === "elevadores") return canAccessElevadores(user.role, user.email) || allows("elevadores");
         if (isCliente) return it.url === "/dashboard/chamados";
         return (!it.permission || can(it.permission)) && allows(it.tabKey);

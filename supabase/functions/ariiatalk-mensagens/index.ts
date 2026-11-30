@@ -97,7 +97,7 @@ serve(async (req) => {
 
     if (
       !isAdmin &&
-      !(Array.isArray(allowedTabs) && allowedTabs.includes("ariiatalk"))
+      true /* sem exceção por aba: só ADMIN/SUPERADMIN */
     ) {
       return respond({ error: "forbidden" }, 403);
     }

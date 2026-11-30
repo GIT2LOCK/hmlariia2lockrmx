@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useUser, ModuleAction } from "@/contexts/UserContext";
-import { Permission, denyMessage, Role, canAccessElevadores } from "@/lib/permissions";
+import { Permission, denyMessage, Role, canAccessElevadores, canAccessAriiaTalk } from "@/lib/permissions";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAllowedTabs, type TabKey } from "@/hooks/useAllowedTabs";
@@ -17,6 +17,8 @@ interface ProtectedRouteProps {
   forbidRoles?: Role[];
   /** Somente admins/superadmins e usuários @wctech. */
   requireElevadores?: boolean;
+  /** AriiaTalk: somente ADMIN e SUPERADMIN. */
+  requireAriiaTalk?: boolean;
 }
 
 export function ProtectedRoute({
@@ -27,6 +29,7 @@ export function ProtectedRoute({
   allowGrafanaOnly,
   forbidRoles,
   requireElevadores,
+  requireAriiaTalk,
 }: ProtectedRouteProps) {
   const {
     isAuthenticated, isLoading, syncFromDatabase, can, canModule,
@@ -77,6 +80,11 @@ export function ProtectedRoute({
   }
 
   if (requireModule && !canModule(requireModule.key, requireModule.action || "view")) {
+    toast.error("Você não tem acesso a essa área.");
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  if (requireAriiaTalk && !canAccessAriiaTalk(user.role)) {
     toast.error("Você não tem acesso a essa área.");
     return <Navigate to="/dashboard" replace />;
   }

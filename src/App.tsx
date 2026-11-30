@@ -83,7 +83,7 @@ const App = () => (
               <Route path="chamados" element={<ProtectedRoute tabKey="chamados"><Chamados /></ProtectedRoute>} />
               <Route path="chamados-kanban" element={<ProtectedRoute tabKey="chamados" forbidRoles={["CLIENTE"]}><ChamadosKanban /></ProtectedRoute>} />
               <Route path="atendimento" element={<ProtectedRoute tabKey="atendimento" forbidRoles={["CLIENTE"]}><DashboardAtendimento /></ProtectedRoute>} />
-              <Route path="ariiatalk" element={<ProtectedRoute tabKey="ariiatalk" forbidRoles={["CLIENTE"]}><AriiaTalk /></ProtectedRoute>} />
+              <Route path="ariiatalk" element={<ProtectedRoute requireAriiaTalk><AriiaTalk /></ProtectedRoute>} />
               <Route path="chamados/:id" element={<ProtectedRoute tabKey="chamados"><ChamadoDetalhe /></ProtectedRoute>} />
               <Route path="equipes" element={<ProtectedRoute tabKey="equipes" forbidRoles={["CLIENTE"]}><Equipes /></ProtectedRoute>} />
               <Route path="zabbix" element={<ProtectedRoute tabKey="zabbix" forbidRoles={["CLIENTE"]}><DashboardZabbix /></ProtectedRoute>} />

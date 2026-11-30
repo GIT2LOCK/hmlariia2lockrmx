@@ -164,3 +164,8 @@ export function canAccessElevadores(role: RoleLike, email: string | null | undef
   const domain = (email || "").trim().toLowerCase().split("@")[1] || "";
   return domain === "wctech.com.br";
 }
+
+/** AriiaTalk: somente Administrador e Super Admin. */
+export function canAccessAriiaTalk(role: RoleLike): boolean {
+  return role === "SUPERADMIN" || role === "ADMIN";
+}

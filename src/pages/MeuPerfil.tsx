@@ -9,6 +9,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { useUser } from "@/contexts/UserContext";
+import { canAccessAriiaTalk } from "@/lib/permissions";
 import { ensureSupabaseSessionFromAriiaToken, getAuthHeaders } from "@/services/authService";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
@@ -546,7 +547,7 @@ const MeuPerfil = () => {
                 </div>
               </CardContent>
             </Card>
-            <WhatsAppSignatureCard />
+            {canAccessAriiaTalk(user.role) && <WhatsAppSignatureCard />}
           </>)}
 
         </TabsContent>

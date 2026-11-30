@@ -3,6 +3,8 @@
 
 import { getCallerUsuario } from "./grafana.ts";
 
+import { canUseAriiaTalk } from "./ariiatalkAccess.ts";
+
 export { getCallerUsuario };
 
 function decodeJwtClaims(jwt: string): Record<string, any> | null {
@@ -41,19 +43,10 @@ export async function requireCallerOrInternal(req: Request) {
   return await getCallerUsuario(req);
 }
 
-// Restricts AriiaTalk to active internal 2LOCK staff.
+// AriiaTalk: only active ADMIN / SUPERADMIN, read from the database by session.
 export async function requireAriiaTalkAccess(req: Request) {
   const u = await getCallerUsuario(req);
-  const email = String(u.email ?? "").trim().toLowerCase();
-
-  if (!u.ativo || !email.endsWith("@2lock.com.br")) {
-    throw new Error("forbidden");
-  }
-
-  if (String(u.permissao ?? "").toUpperCase() === "CLIENTE") {
-    throw new Error("forbidden");
-  }
-
+  if (!canUseAriiaTalk(u)) throw new Error("forbidden");
   return u;
 }
 
