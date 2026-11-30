@@ -102,5 +102,8 @@
 - [x] Etapa 7: área Indicadores (conversas no período, novas, resoluções, primeira resposta, tempo até resolver, mensagens, chamados pelas conversas, em aberto e sem responsável agora; por dia, status, prioridade, técnico, equipe e número; filtros por período, equipe, técnico, número, status e prioridade) e painel de detalhes ao lado do chat em telas de notebook; função implantada.
 - [x] Etapa 7: cálculo conferido num banco de teste com conversas de exemplo, 8 testes novos das regras e conferência na tela com dados simulados (5 verificações, temas claro e escuro).
 - [ ] Etapa 7: conferir os indicadores com conversas reais; depende de conta real de Administrador e de um número de WhatsApp conectado.
-- [ ] Etapa 8: testes.
+- [x] Etapa 8: testes do servidor sem banco real — recebimento (acesso pelo segredo, evento repetido, entregas simultâneas, mesma pessoa em uma conversa só, eco de mensagem enviada, reabertura, grupos, anexo sem arquivo, banco fora do ar), envio (recusa do WhatsApp, número desconectado, falha tardia, no máximo 3 tentativas, dois cliques enviam uma vez), atribuição com trava, pastas pessoais e chamados só vinculados: 40 testes novos.
+- [x] Etapa 8: testes de acesso nas funções publicadas (9), que revelaram e fecharam uma falha — o servidor aceitava sessão forjada; agora toda sessão é confirmada antes de valer, no AriiaTalk e nos outros 18 serviços que usam a mesma validação (todos republicados).
+- [x] Etapa 8: outros módulos — 23 telas abertas como Administrador sem erro, bloqueio do AriiaTalk conferido para Viewer, Usuário e Cliente, 181 testes da tela passando.
+- [ ] Etapa 8: confirmar com login real que tudo abre normalmente depois do reforço da validação de sessão; depende de conta real.
 - [ ] Depois: nova forma de anexos, a definir com o usuário.

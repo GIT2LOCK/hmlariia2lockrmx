@@ -18,18 +18,36 @@ function decodeJwtClaims(jwt: string): Record<string, any> | null {
   }
 }
 
-/** True when the request carries the service_role JWT (function-to-function call). */
-export function isInternalServiceCall(req: Request): boolean {
+// Service keys already confirmed against the project, remembered for five minutes.
+const confirmedServiceKeys = new Map<string, number>();
+
+/**
+ * True when the request carries this project's service key (function-to-function call).
+ * A token that merely says "service_role" is not enough — anyone can write one by hand:
+ * it must be the runtime key itself, or be accepted by the project's admin API.
+ */
+export async function isInternalServiceCall(req: Request): Promise<boolean> {
   const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   const apiKey = req.headers.get("apikey") || "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  // Supabase may provide either the legacy service_role JWT or the newer
-  // opaque sb_secret key. Compare against the runtime secret before trying
-  // to decode JWT claims so both formats work for function-to-function calls.
+  // Supabase may provide either the legacy service_role JWT or the newer opaque sb_secret key.
   if (serviceRoleKey && (jwt === serviceRoleKey || apiKey === serviceRoleKey)) return true;
-  if (!jwt) return false;
-  const claims = decodeJwtClaims(jwt);
-  return claims?.role === "service_role";
+  if (!jwt || decodeJwtClaims(jwt)?.role !== "service_role") return false;
+  const confirmedAt = confirmedServiceKeys.get(jwt);
+  if (confirmedAt && Date.now() - confirmedAt < 5 * 60_000) return true;
+  const base = (Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, "");
+  if (!base) return false;
+  try {
+    // Only a genuine service key of this project may list users through the admin API.
+    const res = await fetch(`${base}/auth/v1/admin/users?page=1&per_page=1`, { headers: { apikey: jwt, Authorization: `Bearer ${jwt}` }, signal: AbortSignal.timeout(8000) });
+    await res.body?.cancel();
+    if (!res.ok) return false;
+  } catch {
+    return false;
+  }
+  if (confirmedServiceKeys.size >= 20) confirmedServiceKeys.clear();
+  confirmedServiceKeys.set(jwt, Date.now());
+  return true;
 }
 
 /** Any active Ariia user. Throws on missing/invalid auth. */
@@ -39,7 +57,7 @@ export async function requireCaller(req: Request) {
 
 /** Active Ariia user OR an internal service_role call. */
 export async function requireCallerOrInternal(req: Request) {
-  if (isInternalServiceCall(req)) return null;
+  if (await isInternalServiceCall(req)) return null;
   return await getCallerUsuario(req);
 }
 

@@ -27,6 +27,25 @@ function decodeJwtClaims(jwt: string): Record<string, any> | null {
   }
 }
 
+// Tokens already confirmed by Supabase Auth, remembered for a minute so each request does not ask again.
+const verifiedTokens = new Map<string, { at: number; userId: string; email: string | null }>();
+const VERIFIED_TTL_MS = 60_000;
+
+/**
+ * Confirms with Supabase Auth that a JWT is genuine (signature, expiry, session) and returns its user.
+ * The claims of a token are never trusted before this: anyone can write a token by hand.
+ */
+async function verifiedJwtUser(svc: ReturnType<typeof serviceClient>, jwt: string): Promise<{ userId: string; email: string | null } | null> {
+  const known = verifiedTokens.get(jwt);
+  if (known && Date.now() - known.at < VERIFIED_TTL_MS) return known;
+  const { data, error } = await svc.auth.getUser(jwt);
+  if (error || !data?.user?.id) { verifiedTokens.delete(jwt); return null; }
+  if (verifiedTokens.size >= 200) verifiedTokens.clear();
+  const entry = { at: Date.now(), userId: data.user.id, email: data.user.email?.trim().toLowerCase() || null };
+  verifiedTokens.set(jwt, entry);
+  return entry;
+}
+
 export async function getCallerUsuario(req: Request) {
   const authHeader = req.headers.get("Authorization") || "";
   const jwt = authHeader.replace(/^Bearer\s+/i, "");
@@ -79,15 +98,17 @@ export async function getCallerUsuario(req: Request) {
     return r.user;
   }
 
-  // 3) JWT decoded
-  if (claims) {
+  // 3) Supabase session JWT: confirmed with Supabase Auth before any of its claims is used.
+  if (claims && jwt) {
+    const verified = await verifiedJwtUser(svc, jwt);
+    if (!verified) throw new Error("invalid_auth");
     let query = svc.from("usuarios").select("id, nome, email, permissao, ativo, auth_user_id");
-    if (claims.ariia_usuario_id) {
+    if (Number.isInteger(claims.ariia_usuario_id) && claims.ariia_usuario_id > 0) {
       query = query.eq("id", claims.ariia_usuario_id);
-    } else if (claims.sub && claims.role !== "anon") {
-      query = query.eq("auth_user_id", claims.sub);
-    } else if (claims.email) {
-      query = query.eq("email", claims.email);
+    } else if (claims.role !== "anon") {
+      query = query.eq("auth_user_id", verified.userId);
+    } else if (verified.email) {
+      query = query.eq("email", verified.email);
     } else {
       throw new Error("invalid_auth");
     }
