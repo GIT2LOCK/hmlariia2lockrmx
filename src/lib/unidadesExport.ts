@@ -7,6 +7,7 @@ export interface ExportUnidade {
   nome_unidade: string;
   codigo_unidade?: string | null;
   cnpj?: string | null;
+  antiga_razao?: string | null;
   telefone?: string | null;
   email?: string | null;
   logradouro?: string | null;
@@ -85,22 +86,31 @@ export const buildUnidadesExportRows = (unidades: ExportUnidade[], links: Export
   const wanCount = Math.max(2, ...unidades.map((u) => (byUnit.get(u.id) || []).length));
 
   return unidades.map((u) => {
+    const unitLinks = orderLinks(byUnit.get(u.id) || []);
+    const contratos = unitLinks.map((l) => l.dados_abertura_chamado?.[0]).filter(Boolean);
+    // The unit's own registration comes first; the link contract and the company only fill gaps.
+    const razao = text(u.antiga_razao)
+      || text(contratos.find((c) => text(c.razao_social_abertura))?.razao_social_abertura)
+      || text(u.empresas?.razao_social);
+    const cnpjUnidade = cnpj(u.cnpj)
+      || cnpj(contratos.find((c) => text(c.cnpj_abertura))?.cnpj_abertura)
+      || cnpj(u.empresas?.cnpj);
     const row: ExportRow = {
       "Unidade": text(u.nome_unidade).toUpperCase(),
       "Código (UDM)": text(u.codigo_unidade),
       "Empresa": text(u.empresas?.nome_fantasia),
-      "Razão social": text(u.empresas?.razao_social),
-      "CNPJ": cnpj(u.cnpj) || cnpj(u.empresas?.cnpj),
+      "Razão social": razao,
+      "CNPJ": cnpjUnidade,
       "Endereço": formatEndereco(u),
       "Telefone": text(u.telefone),
       "E-mail": text(u.email),
       "Observações da unidade": text(u.observacoes),
     };
-    const unitLinks = orderLinks(byUnit.get(u.id) || []);
     for (let i = 0; i < wanCount; i++) {
       const link = unitLinks[i];
       WAN_FIELDS.forEach(([name, get]) => {
-        row[`WAN ${i + 1} - ${name}`] = link ? get(link) : "";
+        const value = link ? get(link) : "";
+        row[`WAN ${i + 1} - ${name}`] = link && !value && name === "Razão social do contrato" ? razao : value;
       });
     }
     return row;

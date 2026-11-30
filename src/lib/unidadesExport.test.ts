@@ -33,6 +33,14 @@ describe("exportação de unidades", () => {
     expect(b["WAN 2 - Operadora"]).toBe("");
   });
 
+  it("usa a razão social da unidade e, sem CNPJ na unidade, o CNPJ do contrato do link", () => {
+    const u = { id: 7, nome_unidade: "x", antiga_razao: "LOJA X LTDA", empresas: { nome_fantasia: "ACME", razao_social: null, cnpj: null } };
+    const [row] = buildUnidadesExportRows([u], [link(1, { dados_abertura_chamado: [{ cnpj_abertura: "11222333000144" }] })]);
+    expect(row["Razão social"]).toBe("LOJA X LTDA");
+    expect(row["CNPJ"]).toBe("11.222.333/0001-44");
+    expect(row["WAN 1 - Razão social do contrato"]).toBe("LOJA X LTDA");
+  });
+
   it("não exporta códigos internos nem senhas", () => {
     const [row] = buildUnidadesExportRows([unidade], [link(1, { pppoe_senha: "segredo" })]);
     const keys = Object.keys(row).join("|").toLowerCase();
