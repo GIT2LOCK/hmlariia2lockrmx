@@ -87,7 +87,9 @@
 ## AriiaTalk novo (Prompt Master) — sem anexos
 - [x] Etapa 1: auditoria e proposta aprovada.
 - [x] Etapa 2: tabelas, RLS, acesso só ADMIN/SUPERADMIN (tela + servidor), Evolution v2.3.7 confirmada.
-- [ ] Etapa 3: central de atendimento (filas, lista paginada, chat, atribuição com trava, status, prioridade, notas, etiquetas, pastas); adaptar as 4 funções ao novo esquema e retirar o código de anexos.
+- [x] Etapa 3: central de atendimento (filas com contadores, lista de 30 e chat de 40 com "carregar mais", atribuição com trava, status, prioridade, equipe, notas internas, etiquetas, pastas, favoritas); 4 funções adaptadas e implantadas; código de anexos removido; tela dividida em partes.
+- [x] Etapa 3: testes das regras (62 passaram) e conferência visual com dados simulados (9 verificações).
+- [ ] Etapa 3: validar com conta real de Administrador e de Viewer na tela; o acesso autenticado não está disponível para mim neste Supabase.
 - [ ] Etapa 4: contatos e chamados (abrir, vincular, navegação nos dois sentidos).
 - [ ] Etapa 5: Evolution (webhook idempotente, falhas, tentativas, instâncias).
 - [ ] Etapa 6: otimização (cache, tempo real, logs).

@@ -83,7 +83,7 @@ export default function AriiaTalk() {
   const pollMs = live || view !== "conversas" ? false : POLL_MS;
 
   const bootstrap = useTalkBootstrap(userId);
-  const counters = useTalkCounters(userId, bootstrap.data, pollMs);
+  const counters = useTalkCounters(userId, !!bootstrap.data);
   const list = useConversationList(userId, filters, pollMs);
   const { conversation: selected, isLoading: selectedLoading, isError: selectedMissing } = useConversation(selectedId, list.conversations.find((c) => c.id === selectedId));
   const history = useMessages(selectedId);
@@ -412,7 +412,7 @@ export default function AriiaTalk() {
             />
           </div>
 
-          <div className={cn("min-w-0 flex-1", !selectedId && "hidden md:flex", selectedId && "flex")}>
+          <div className={cn("relative min-w-0 flex-1", selectedId ? "flex" : "hidden md:flex")}>
             {!selectedId ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
                 <MessageCircle className="h-10 w-10" />
@@ -459,7 +459,7 @@ export default function AriiaTalk() {
                   onJump={(id) => void jump(id)}
                 />
                 {detailsOpen && (
-                  <div className="absolute inset-y-0 right-0 z-20 w-full max-w-sm border-l shadow-lg xl:static xl:w-80 xl:shrink-0 xl:shadow-none">
+                  <div className="absolute inset-y-0 right-0 z-20 w-full max-w-sm border-l shadow-lg 2xl:static 2xl:w-80 2xl:shrink-0 2xl:shadow-none">
                     <DetailsPanel
                       conversation={selected}
                       messages={history.messages}

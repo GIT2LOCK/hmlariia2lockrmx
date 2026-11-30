@@ -112,9 +112,13 @@ const handlers: Record<string, Handler> = {
   async list({ db, caller, body }) {
     const parsed = ListInput.safeParse(body);
     if (!parsed.success) return json({ error: "invalid_filters" }, 400);
-    const rows = await listRows(db, caller.id, parsed.data);
+    // The first page carries the queue counters, so a refresh is a single request.
+    const [rows, contadores] = await Promise.all([
+      listRows(db, caller.id, parsed.data),
+      parsed.data.cursor ? Promise.resolve(undefined) : counters(db, caller.id),
+    ]);
     const page = pageWithCursor(rows, CONVERSATION_PAGE, (r) => ({ em: r.ordem, id: r.id }));
-    return json({ conversations: page.rows, next_cursor: page.next_cursor });
+    return json({ conversations: page.rows, next_cursor: page.next_cursor, ...(contadores ? { contadores } : {}) });
   },
 
   async get({ db, caller, body }) {

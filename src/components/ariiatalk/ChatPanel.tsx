@@ -113,12 +113,18 @@ export default function ChatPanel(p: Props) {
 
   return (
     <section aria-label={`Conversa com ${name}`} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
-        <Button variant="ghost" size="icon" className="h-8 w-8 md:hidden" aria-label="Voltar para a lista" onClick={p.onBack}><ArrowLeft className="h-4 w-4" /></Button>
-        <ContactAvatar name={name} photoUrl={c.foto_url} conversationId={c.is_grupo ? undefined : c.id} className="h-9 w-9 shrink-0" />
-        <div className="min-w-0 flex-1 basis-32">
-          <h2 className="truncate text-sm font-semibold">{name}</h2>
-          <p className="truncate text-xs text-muted-foreground">{c.is_grupo ? "Grupo" : phoneLabel(c.remote_jid)}{c.instancia_nome ? ` · ${c.instancia_nome}` : ""}</p>
+      <header className="space-y-2 border-b px-3 py-2">
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 md:hidden" aria-label="Voltar para a lista" onClick={p.onBack}><ArrowLeft className="h-4 w-4" /></Button>
+          <ContactAvatar name={name} photoUrl={c.foto_url} conversationId={c.is_grupo ? undefined : c.id} className="h-9 w-9 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-semibold">{name}</h2>
+            <p className="truncate text-xs text-muted-foreground">{c.is_grupo ? "Grupo" : phoneLabel(c.remote_jid)}{c.instancia_nome ? ` · ${c.instancia_nome}` : ""}</p>
+          </div>
+          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label={c.favorita ? "Remover dos favoritos" : "Marcar como favorita"} aria-pressed={c.favorita} onClick={() => p.onFavorite(!c.favorita)}>
+            <Star className={cn("h-4 w-4", c.favorita && "fill-[hsl(var(--stage-ambar))] text-[hsl(var(--stage-ambar))]")} />
+          </Button>
+          <Button variant={p.detailsOpen ? "secondary" : "ghost"} size="icon" className="h-8 w-8 shrink-0" aria-label="Detalhes da conversa" aria-pressed={p.detailsOpen} onClick={p.onToggleDetails}><PanelRight className="h-4 w-4" /></Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ConversationAssignee staff={p.staff} value={c.responsavel_id} valueName={c.responsavel_nome} userId={p.userId} disabled={p.busy} onChange={p.onAssign} />
@@ -129,10 +135,6 @@ export default function ChatPanel(p: Props) {
           <Button variant={resolved ? "outline" : "default"} size="sm" className="h-8" disabled={p.busy} onClick={() => p.onStatus(resolved ? "aberta" : "resolvida")}>
             {resolved ? <><RotateCcw className="h-4 w-4" />Reabrir</> : <><CheckCircle2 className="h-4 w-4" />Resolver</>}
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={c.favorita ? "Remover dos favoritos" : "Marcar como favorita"} aria-pressed={c.favorita} onClick={() => p.onFavorite(!c.favorita)}>
-            <Star className={cn("h-4 w-4", c.favorita && "fill-[hsl(var(--stage-ambar))] text-[hsl(var(--stage-ambar))]")} />
-          </Button>
-          <Button variant={p.detailsOpen ? "secondary" : "ghost"} size="icon" className="h-8 w-8" aria-label="Detalhes da conversa" aria-pressed={p.detailsOpen} onClick={p.onToggleDetails}><PanelRight className="h-4 w-4" /></Button>
         </div>
       </header>
 
@@ -189,9 +191,12 @@ export default function ChatPanel(p: Props) {
       </div>
 
       <footer className="border-t p-3">
-        <div role="tablist" aria-label="Tipo de mensagem" className="mb-2 inline-flex rounded-md border p-0.5 text-xs">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div role="tablist" aria-label="Tipo de mensagem" className="inline-flex rounded-md border p-0.5 text-xs">
           <button role="tab" type="button" aria-selected={mode === "mensagem"} onClick={() => setMode("mensagem")} className={cn("flex items-center gap-1.5 rounded px-2.5 py-1 font-medium", mode === "mensagem" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}><Send className="h-3.5 w-3.5" />Mensagem</button>
           <button role="tab" type="button" aria-selected={mode === "nota"} onClick={() => { setMode("nota"); setReplyTo(null); }} data-stage-color="ambar" className={cn("flex items-center gap-1.5 rounded px-2.5 py-1 font-medium", mode === "nota" ? "bg-[hsl(var(--stage-color))] text-[hsl(var(--stage-foreground))]" : "text-muted-foreground hover:bg-muted")}><StickyNote className="h-3.5 w-3.5" />Nota interna</button>
+        </div>
+        <span className="hidden text-[11px] text-muted-foreground sm:inline">Enter envia · Shift+Enter quebra a linha</span>
         </div>
         {replyTo && (
           <div className="mb-2 flex items-start gap-2 rounded-md border-l-2 border-primary bg-muted/60 px-2 py-1.5 text-xs">
@@ -203,7 +208,7 @@ export default function ChatPanel(p: Props) {
         <div className="flex items-end gap-2">
           <Textarea
             aria-label={mode === "nota" ? "Nota interna" : "Mensagem"}
-            placeholder={mode === "nota" ? "Nota só para a equipe. Não é enviada ao contato." : "Escreva uma mensagem. Enter envia, Shift+Enter quebra a linha."}
+            placeholder={mode === "nota" ? "Nota só para a equipe, não vai ao contato" : "Escreva uma mensagem"}
             value={p.draft}
             maxLength={4000}
             rows={2}

@@ -6,7 +6,7 @@ import { listRequest } from "@/lib/ariiatalk/labels";
 import type { Bootstrap, Conversation, Counters, Cursor, ListFilters, Message, TalkEvent } from "@/lib/ariiatalk/types";
 
 const ROOT = "ariiatalk";
-type ListPage = { conversations: Conversation[]; next_cursor: Cursor };
+type ListPage = { conversations: Conversation[]; next_cursor: Cursor; contadores?: Counters };
 type HistoryPage = { messages: Message[]; next_cursor: Cursor; eventos: TalkEvent[] };
 
 export const talkKeys = {
@@ -21,27 +21,34 @@ export const talkKeys = {
 
 /** Teams, attendants, numbers, tags, folders and counters: one request, kept for the session. */
 export function useTalkBootstrap(userId: number | undefined) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: talkKeys.bootstrap(userId ?? 0),
     enabled: !!userId,
     staleTime: 10 * 60 * 1000,
-    queryFn: () => talk<Bootstrap>("conversas", { action: "bootstrap" }),
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const data = await talk<Bootstrap>("conversas", { action: "bootstrap" });
+      qc.setQueryData(talkKeys.counters(userId ?? 0), data.contadores);
+      return data;
+    },
   });
 }
 
-export function useTalkCounters(userId: number | undefined, bootstrap: Bootstrap | undefined, pollMs: number | false) {
+/** Queue counters arrive with the bootstrap and with every first page of the list; fetched alone only on demand. */
+export function useTalkCounters(userId: number | undefined, ready: boolean) {
   return useQuery({
     queryKey: talkKeys.counters(userId ?? 0),
-    enabled: !!userId && !!bootstrap,
-    initialData: bootstrap?.contadores,
-    staleTime: 15 * 1000,
-    refetchInterval: pollMs,
+    enabled: !!userId && ready,
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: async () => (await talk<{ contadores: Counters }>("conversas", { action: "counters" })).contadores,
   });
 }
 
 /** 30 conversations per page; the next page is fetched only when asked. */
 export function useConversationList(userId: number | undefined, filters: ListFilters, pollMs: number | false) {
+  const qc = useQueryClient();
   const request = useMemo(() => listRequest(filters), [filters]);
   const query = useInfiniteQuery({
     queryKey: talkKeys.list(userId ?? 0, request),
@@ -49,7 +56,11 @@ export function useConversationList(userId: number | undefined, filters: ListFil
     staleTime: 10 * 1000,
     refetchInterval: pollMs,
     initialPageParam: null as Cursor,
-    queryFn: ({ pageParam }) => talk<ListPage>("conversas", { action: "list", ...request, cursor: pageParam }),
+    queryFn: async ({ pageParam }) => {
+      const page = await talk<ListPage>("conversas", { action: "list", ...request, cursor: pageParam });
+      if (page.contadores) qc.setQueryData(talkKeys.counters(userId ?? 0), page.contadores);
+      return page;
+    },
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   });
   const conversations = useMemo(() => {
@@ -88,9 +99,9 @@ export function patchConversation(qc: QueryClient, id: string, patch: (c: Conver
   qc.setQueryData<Conversation>(talkKeys.conversation(id), (c) => c && patch(c));
 }
 
+/** Refetches the list on screen; its first page brings the counters along. */
 export function refreshLists(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: talkKeys.lists() });
-  void qc.invalidateQueries({ queryKey: [ROOT, "counters"] });
 }
 
 /**
