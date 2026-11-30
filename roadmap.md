@@ -96,7 +96,9 @@
 - [x] Etapa 5: Evolution — recebimento ativado automaticamente ao cadastrar o número (sem mídia), aviso e botão quando o recebimento está inativo, telefone e situação do número, equipe por número, desconectar/editar/atualizar todos, janela do QR que fecha sozinha; envio que nunca regride de situação, falha explicada quando o número está desconectado, nova tentativa para envio interrompido, mesma pessoa nunca vira duas conversas; 3 funções implantadas.
 - [x] Etapa 5: 9 testes novos das regras (156 no total) e conferência visual da tela de números com dados simulados (8 verificações).
 - [ ] Etapa 5: validar com um número real (cadastrar, ler o QR, receber e enviar); depende de conta real de Administrador.
-- [ ] Etapa 6: otimização (cache, tempo real, logs).
+- [x] Etapa 6: otimização — a lista deixa de ser recarregada inteira a cada novidade (um pedido pequeno só com as conversas que mudaram, ao vivo ou na verificação de 20 s), avisos repetidos da própria ação não geram pedido, voltar para a aba não recarrega nada, fotos já consultadas em 24 h não são pedidas de novo, contatos e cadastros ficam guardados por 30 min, registros do servidor só com falhas, sem texto de conversa e sem repetição em massa; 4 funções implantadas.
+- [x] Etapa 6: 17 testes novos das regras e conferência na tela com dados simulados (5 verificações, contando os pedidos de cada ação).
+- [ ] Etapa 6: medir o consumo com uso real; depende de conta real de Administrador e de um número de WhatsApp conectado.
 - [ ] Etapa 7: design e indicadores.
 - [ ] Etapa 8: testes.
 - [ ] Depois: nova forma de anexos, a definir com o usuário.

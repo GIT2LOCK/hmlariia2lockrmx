@@ -55,7 +55,7 @@ function Item({ c, tags, selected, onOpen }: { c: Conversation; tags: Tag[]; sel
         aria-current={selected ? "true" : undefined}
         className={cn("flex w-full gap-3 border-b px-3 py-2.5 text-left transition-colors hover:bg-muted/60", selected && "bg-primary/10 hover:bg-primary/10")}
       >
-        <ContactAvatar name={name} photoUrl={c.foto_url} conversationId={c.is_grupo ? undefined : c.id} className="h-10 w-10 shrink-0" />
+        <ContactAvatar name={name} photoUrl={c.foto_url} checkedAt={c.foto_consultada_em} conversationId={c.is_grupo ? undefined : c.id} className="h-10 w-10 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             {c.is_grupo && <Users className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Grupo" />}

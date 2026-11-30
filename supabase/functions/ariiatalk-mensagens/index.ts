@@ -43,7 +43,7 @@ async function deliver(db: Db, caller: Caller, message: any) {
       const { data: current } = await db.from("ariiatalk_mensagens").select(FIELDS).eq("id", message.id).maybeSingle();
       if (current && current.status !== "erro" && current.status !== "pendente") return json({ success: true, message: { ...message, ...current } });
     }
-    logFailure(SCOPE, code, { message: `mensagem ${message.id}` });
+    logFailure(SCOPE, code, { ref: message.id });
     return json({ error: code, message: { ...message, ...failed } }, status);
   };
   if (!instanceName) return await fail("conversation_instance_not_found", 404);
@@ -231,7 +231,7 @@ Deno.serve(async (req) => {
 
     return await deliver(db, caller, pending);
   } catch (error) {
-    logFailure(SCOPE, "unhandled", error as { message?: string; code?: string });
+    logFailure(SCOPE, "unhandled", error as { message?: unknown; code?: unknown });
     return json({ error: "internal_error" }, 500);
   }
 });

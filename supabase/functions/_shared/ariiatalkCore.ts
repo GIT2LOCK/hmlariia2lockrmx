@@ -1,6 +1,7 @@
 import { corsHeaders as sdkCorsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { z } from "npm:zod@3.25.76";
 import type { serviceClient } from "./grafana.ts";
+import { createLogThrottle, failureLine } from "./ariiatalkSync.ts";
 
 export type Db = ReturnType<typeof serviceClient>;
 
@@ -17,9 +18,15 @@ export function json(data: unknown, status = 200) {
 export const zUuid = z.string().uuid();
 export const zId = z.number().int().positive();
 
-/** Logs only a code and a short database message: never message text or webhook bodies. */
-export function logFailure(scope: string, code: string, detail?: { message?: string; code?: string } | null) {
-  console.error(`[${scope}] ${code}${detail?.code ? ` (${detail.code})` : ""}${detail?.message ? `: ${String(detail.message).slice(0, 160)}` : ""}`);
+const logThrottle = createLogThrottle();
+
+/**
+ * Logs failures only: a code plus, for database errors, the database message. Never message text or webhook bodies.
+ * The same failure repeating is logged once a minute with the number skipped.
+ */
+export function logFailure(scope: string, code: string, detail?: { message?: unknown; code?: unknown; ref?: unknown } | null) {
+  const { log, skipped } = logThrottle(`${scope}:${code}`);
+  if (log) console.error(`${failureLine(scope, code, detail)}${skipped ? ` (+${skipped} iguais omitidas)` : ""}`);
 }
 
 export async function logEvent(db: Db, conversaId: string, tipo: string, usuarioId: number | null, dados: Record<string, unknown> = {}) {

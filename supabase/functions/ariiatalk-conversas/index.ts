@@ -11,6 +11,7 @@ import { isPhotoFresh, profilePictureUrl, whatsappNumber } from "./profilePictur
 import { ownsFolder } from "./folders.ts";
 import { contactEditSchema, editedContactValues } from "./contactEdit.ts";
 import { ticketHandlers } from "./tickets.ts";
+import { CHANGES_MAX, sinceWithOverlap } from "../_shared/ariiatalkSync.ts";
 
 const SCOPE = "ariiatalk-conversas";
 type Caller = { id: number; nome?: string | null; permissao?: string | null };
@@ -36,7 +37,7 @@ function phoneVariants(d: string) {
 }
 
 const CONTACT_SELECT =
-  "id, nome, telefone, email, tipo, categoria, empresa_id, unidade_id, foto_whatsapp_url, whatsapp_grupo_jid, empresas(nome_fantasia, cor), unidades(nome_unidade)";
+  "id, nome, telefone, email, tipo, categoria, empresa_id, unidade_id, foto_whatsapp_url, foto_whatsapp_consultada_em, whatsapp_grupo_jid, empresas(nome_fantasia, cor), unidades(nome_unidade)";
 const TAG_COLORS = ["azul", "violeta", "ciano", "ambar", "rosa", "laranja", "vermelho", "grafite"] as const;
 
 const zCursor = z.object({ em: z.string().max(40).refine((v) => !Number.isNaN(Date.parse(v))), id: zUuid });
@@ -50,9 +51,15 @@ const ListInput = z.object({
   busca: z.string().max(80).nullish(),
   cursor: zCursor.nullish(),
 });
+const isDate = (v: string) => !Number.isNaN(Date.parse(v));
+// What changed: either the conversations named by live updates, or everything changed since the last check.
+const ChangesInput = ListInput.omit({ cursor: true }).extend({
+  ids: z.array(zUuid).min(1).max(CHANGES_MAX).optional(),
+  desde: z.string().max(40).refine(isDate).optional(),
+}).refine((v) => !!v.ids !== !!v.desde);
 const Target = z.object({ conversation_id: zUuid });
 
-async function listRows(db: Db, callerId: number, input: Partial<z.infer<typeof ListInput>> & { conversa_id?: string }) {
+async function listRows(db: Db, callerId: number, input: Partial<z.infer<typeof ListInput>> & { conversa_id?: string; ids?: string[] }) {
   const { data, error } = await db.rpc("fn_ariiatalk_listar", {
     _usuario_id: callerId,
     _fila: input.fila ?? "todas",
@@ -64,8 +71,9 @@ async function listRows(db: Db, callerId: number, input: Partial<z.infer<typeof 
     _busca: likeTerm(input.busca),
     _cursor_em: input.cursor?.em ?? null,
     _cursor_id: input.cursor?.id ?? null,
-    _limite: CONVERSATION_PAGE,
+    _limite: input.ids ? CHANGES_MAX : CONVERSATION_PAGE,
     _conversa_id: input.conversa_id ?? null,
+    _ids: input.ids ?? null,
   });
   if (error) throw error;
   return (data ?? []) as Array<Record<string, any>>;
@@ -116,12 +124,34 @@ const handlers: Record<string, Handler> = {
     const parsed = ListInput.safeParse(body);
     if (!parsed.success) return json({ error: "invalid_filters" }, 400);
     // The first page carries the queue counters, so a refresh is a single request.
+    const agora = new Date().toISOString();
     const [rows, contadores] = await Promise.all([
       listRows(db, caller.id, parsed.data),
       parsed.data.cursor ? Promise.resolve(undefined) : counters(db, caller.id),
     ]);
     const page = pageWithCursor(rows, CONVERSATION_PAGE, (r) => ({ em: r.ordem, id: r.id }));
-    return json({ conversations: page.rows, next_cursor: page.next_cursor, ...(contadores ? { contadores } : {}) });
+    return json({ conversations: page.rows, next_cursor: page.next_cursor, ...(contadores ? { contadores, agora } : {}) });
+  },
+
+  // Keeps a loaded list fresh with one small request: only the changed conversations that still
+  // belong to the caller's filters come back, plus the counters. Nothing changed = no counters query.
+  async changes({ db, caller, body }) {
+    const parsed = ChangesInput.safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_filters" }, 400);
+    const agora = new Date().toISOString();
+    const { ids: named, desde, ...filters } = parsed.data;
+    let ids = named;
+    if (!ids) {
+      const { data, error } = await db.from("ariiatalk_conversas").select("id")
+        .gt("atualizado_em", sinceWithOverlap(desde!) ?? agora).order("atualizado_em", { ascending: false }).limit(CHANGES_MAX + 1);
+      if (error) { logFailure(SCOPE, "changes_query_failed", error); return json({ error: "changes_query_failed" }, 500); }
+      // Too much changed (e.g. the screen was away for long): the screen reloads the list instead.
+      if ((data ?? []).length > CHANGES_MAX) return json({ reset: true, agora });
+      ids = (data ?? []).map((r) => r.id as string);
+      if (!ids.length) return json({ ids: [], conversations: [], agora });
+    }
+    const [rows, contadores] = await Promise.all([listRows(db, caller.id, { ...filters, ids }), counters(db, caller.id)]);
+    return json({ ids, conversations: rows.slice(0, CHANGES_MAX), contadores, agora });
   },
 
   async get({ db, caller, body }) {
@@ -532,7 +562,7 @@ Deno.serve(async (req) => {
   try {
     return await handler({ db: serviceClient(), caller, body: body as Record<string, unknown> });
   } catch (error) {
-    logFailure(SCOPE, "unhandled", error as { message?: string; code?: string });
+    logFailure(SCOPE, "unhandled", error as { message?: unknown; code?: unknown });
     return json({ error: "internal_error" }, 500);
   }
 });

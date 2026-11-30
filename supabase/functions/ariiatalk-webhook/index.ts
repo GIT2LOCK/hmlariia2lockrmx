@@ -5,8 +5,12 @@ import { attachmentLabel, incomingConversationUpdate } from "../_shared/ariiatal
 import { connectionStatus, deliveryStatusChange, parseMessage } from "../_shared/ariiatalkWebhookParse.ts";
 import { json, logFailure, logEvent, evolutionConfig } from "../_shared/ariiatalkCore.ts";
 import { WEBHOOK_TOKEN_HEADER, phoneFromJid, resolveRemoteJid, safeEqual } from "../_shared/ariiatalkEvolution.ts";
+import { createTtlCache } from "../_shared/ariiatalkSync.ts";
 
 const SCOPE = "ariiatalk-webhook";
+// Every delivery names its number: a known one is remembered for a minute instead of queried each time.
+// Unknown names are never remembered, so a number just registered starts receiving at once.
+const knownInstances = createTtlCache<{ id: string; equipe_id: number | null }>(60_000);
 
 function textValue(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -51,11 +55,16 @@ Deno.serve(async (req) => {
     if (!instanceName) return json({ error: "missing_instance" }, 400);
 
     const db = serviceClient();
-    const { data: instance, error: instanceError } = await db.from("ariiatalk_instancias")
-      .select("id, equipe_id").eq("evolution_instance_name", instanceName).maybeSingle();
-    if (instanceError) { logFailure(SCOPE, "instance_lookup_failed", instanceError); return json({ error: "instance_lookup_failed" }, 500); }
-    // A number Ariia does not manage: answering 2xx stops Evolution from resending it.
-    if (!instance) return json({ received: true, ignored: true });
+    let instance = knownInstances.get(instanceName);
+    if (!instance) {
+      const { data, error: instanceError } = await db.from("ariiatalk_instancias")
+        .select("id, equipe_id").eq("evolution_instance_name", instanceName).maybeSingle();
+      if (instanceError) { logFailure(SCOPE, "instance_lookup_failed", instanceError); return json({ error: "instance_lookup_failed" }, 500); }
+      // A number Ariia does not manage: answering 2xx stops Evolution from resending it.
+      if (!data) return json({ received: true, ignored: true });
+      instance = data as { id: string; equipe_id: number | null };
+      knownInstances.set(instanceName, instance);
+    }
 
     if (event === "CONNECTION_UPDATE") {
       const status = connectionStatus(body.data?.state ?? body.data?.instance?.state);
@@ -225,7 +234,7 @@ Deno.serve(async (req) => {
 
     return json({ received: true, processed, ignored });
   } catch (error) {
-    logFailure(SCOPE, "unhandled", error as { message?: string; code?: string });
+    logFailure(SCOPE, "unhandled", error as { message?: unknown; code?: unknown });
     return json({ error: "internal_error" }, 500);
   }
 });

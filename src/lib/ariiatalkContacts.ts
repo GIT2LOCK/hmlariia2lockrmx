@@ -5,6 +5,7 @@ export type ContactRecord = {
   tipo: string; empresa_id: number | null; unidade_id: number | null;
   categoria?: string | null;
   foto_whatsapp_url?: string | null;
+  foto_whatsapp_consultada_em?: string | null;
   whatsapp_grupo_jid?: string | null;
 };
 export const EMPTY_CONTACT_FILTERS = { search: "", empresa: "", unidade: "", categoria: "", tipo: "", telefone: "" };

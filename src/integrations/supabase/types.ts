@@ -3860,6 +3860,7 @@ export type Database = {
           _equipe_id?: number
           _etiqueta_id?: string
           _fila?: string
+          _ids?: string[]
           _instancia_id?: string
           _limite?: number
           _pasta_id?: string

@@ -55,7 +55,8 @@ function ContactNotes({ contactId }: { contactId: number }) {
   const [saving, setSaving] = useState(false);
   const notes = useQuery({
     queryKey: key,
-    staleTime: 60 * 1000,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: async () => (await talk<{ notes: Note[] }>("conversas", { action: "list_notes", contact_id: contactId })).notes,
   });
   const add = async () => {
@@ -135,7 +136,7 @@ export default function DetailsPanel(p: Props) {
 
         <TabsContent value="contato" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
           <div className="flex items-center gap-3">
-            <ContactAvatar name={name} photoUrl={c.foto_url} conversationId={c.is_grupo ? undefined : c.id} className="h-12 w-12 shrink-0" />
+            <ContactAvatar name={name} photoUrl={c.foto_url} checkedAt={c.foto_consultada_em} conversationId={c.is_grupo ? undefined : c.id} className="h-12 w-12 shrink-0" />
             <div className="min-w-0">
               <p className="truncate font-semibold">{name}</p>
               <p className="truncate text-xs text-muted-foreground">{c.is_grupo ? "Grupo do WhatsApp" : phoneLabel(c.remote_jid)}</p>

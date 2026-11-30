@@ -1,9 +1,5 @@
-export const PHOTO_CACHE_MS = 24 * 60 * 60 * 1000;
-
-export function isPhotoFresh(checkedAt: string | null | undefined, now = Date.now()) {
-  const time = Date.parse(checkedAt ?? "");
-  return Number.isFinite(time) && time <= now && now - time < PHOTO_CACHE_MS;
-}
+// The 24 h rule is shared with the screen, which skips the request for a photo it already has.
+export { PHOTO_CACHE_MS, isPhotoFresh } from "../_shared/ariiatalkSync.ts";
 
 export function profilePictureUrl(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;

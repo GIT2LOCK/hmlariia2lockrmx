@@ -19,6 +19,8 @@ export type Conversation = {
   contato_id: number | null;
   nome_contato: string | null;
   foto_url: string | null;
+  /** When the WhatsApp photo was last looked up; within 24 h the screen does not ask again. */
+  foto_consultada_em?: string | null;
   status: ConversationStatus;
   prioridade: ConversationPriority;
   responsavel_id: number | null;
@@ -29,6 +31,8 @@ export type Conversation = {
   ultima_mensagem_em: string | null;
   ordem: string;
   criado_em: string;
+  /** Last change of the conversation row: tells whether the screen already has this version. */
+  atualizado_em?: string | null;
   favorita: boolean;
   nao_lidas: number;
   contato: TalkContact | null;

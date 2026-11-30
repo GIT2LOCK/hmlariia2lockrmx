@@ -117,7 +117,7 @@ export default function ChatPanel(p: Props) {
       <header className="space-y-2 border-b px-3 py-2">
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 md:hidden" aria-label="Voltar para a lista" onClick={p.onBack}><ArrowLeft className="h-4 w-4" /></Button>
-          <ContactAvatar name={name} photoUrl={c.foto_url} conversationId={c.is_grupo ? undefined : c.id} className="h-9 w-9 shrink-0" />
+          <ContactAvatar name={name} photoUrl={c.foto_url} checkedAt={c.foto_consultada_em} conversationId={c.is_grupo ? undefined : c.id} className="h-9 w-9 shrink-0" />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold">{name}</h2>
             <p className="truncate text-xs text-muted-foreground">{c.is_grupo ? "Grupo" : phoneLabel(c.remote_jid)}{c.instancia_nome ? ` · ${c.instancia_nome}` : ""}</p>

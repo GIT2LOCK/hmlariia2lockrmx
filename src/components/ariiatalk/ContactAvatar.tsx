@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { supabase } from "@/integrations/supabase/client";
 import { useUser } from "@/contexts/UserContext";
+import { PHOTO_CACHE_MS, isPhotoFresh } from "../../../supabase/functions/_shared/ariiatalkSync";
 
-type Props = { name: string; photoUrl?: string | null; contactId?: number | null; conversationId?: string; className?: string };
+/** `checkedAt` is when the photo was last looked up: within 24 h the photo already on the row is used and nothing is requested. */
+type Props = { name: string; photoUrl?: string | null; checkedAt?: string | null; contactId?: number | null; conversationId?: string; className?: string };
 
-export default function ContactAvatar({ name, photoUrl, contactId, conversationId, className }: Props) {
+export default function ContactAvatar({ name, photoUrl, checkedAt, contactId, conversationId, className }: Props) {
   const { user } = useUser();
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
@@ -24,8 +26,11 @@ export default function ContactAvatar({ name, photoUrl, contactId, conversationI
   }, []);
   const photo = useQuery({
     queryKey: ["ariiatalk-photo", user?.id, conversationId ?? null, contactId ?? null],
-    enabled: visible && !!user?.id && !!(conversationId || contactId),
-    staleTime: 5 * 60 * 1000,
+    enabled: visible && !!user?.id && !!(conversationId || contactId) && !isPhotoFresh(checkedAt),
+    staleTime: PHOTO_CACHE_MS,
+    gcTime: PHOTO_CACHE_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
     queryFn: async () => {
       const { data, error } = await supabase.functions.invoke("ariiatalk-conversas", {

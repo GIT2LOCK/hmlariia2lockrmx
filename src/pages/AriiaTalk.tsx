@@ -20,8 +20,9 @@ import OpenTicketDialog from "@/components/ariiatalk/OpenTicketDialog";
 import { useConversationDraft } from "@/hooks/useConversationDraft";
 import {
   applyConversation, patchConversation, refreshLists, talkKeys,
-  useConversation, useConversationList, useMessages, useTalkBootstrap, useTalkCounters, useTalkRealtime,
+  useConversation, useConversationList, useListSync, useMessages, useTalkBootstrap, useTalkCounters,
 } from "@/hooks/useAriiaTalk";
+import { activitySignature } from "../../supabase/functions/_shared/ariiatalkSync";
 import { TalkError, talk, talkErrorMessage } from "@/lib/ariiatalk/api";
 import { conversationName, filtersFromParams, listRequest } from "@/lib/ariiatalk/labels";
 import { detectNotifications, playNotificationSound, type NotifiableConversation } from "@/lib/ariiatalkNotifications";
@@ -36,8 +37,6 @@ const VIEWS: Array<{ id: View; label: string; icon: typeof MessageCircle }> = [
   { id: "contatos", label: "Contatos", icon: Users },
   { id: "numeros", label: "Números", icon: Smartphone },
 ];
-// Without live updates the list is checked every 20 s, and only while the tab is visible.
-const POLL_MS = 20000;
 
 export default function AriiaTalk() {
   const { user } = useUser();
@@ -73,18 +72,12 @@ export default function AriiaTalk() {
 
   const selectedRef = useRef(selectedId);
   selectedRef.current = selectedId;
-  const live = useTalkRealtime(!!userId, (conversationId) => {
-    refreshLists(qc);
-    if (conversationId && conversationId === selectedRef.current) {
-      void qc.invalidateQueries({ queryKey: talkKeys.messages(conversationId) });
-      void qc.invalidateQueries({ queryKey: talkKeys.conversation(conversationId) });
-    }
-  });
-  const pollMs = live || view !== "conversas" ? false : POLL_MS;
+  // Live updates and own actions refresh only the conversations that changed (one small request).
+  const { live, sync } = useListSync(userId, filters, view === "conversas");
 
   const bootstrap = useTalkBootstrap(userId);
   const counters = useTalkCounters(userId, !!bootstrap.data);
-  const list = useConversationList(userId, filters, pollMs);
+  const list = useConversationList(userId, filters);
   const { conversation: selected, isLoading: selectedLoading, isError: selectedMissing } = useConversation(selectedId, list.conversations.find((c) => c.id === selectedId));
   const history = useMessages(selectedId);
   const draft = useConversationDraft(userId, selectedId);
@@ -99,28 +92,32 @@ export default function AriiaTalk() {
   const contacts = useQuery({
     queryKey: ["ariiatalk", "contacts", userId],
     enabled: !!userId && contactsWanted,
-    staleTime: 5 * 60 * 1000,
+    // The whole contact registry is a large download: kept for the session and updated in place on edits.
+    staleTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: async () => (await talk<{ contacts: TalkContact[] }>("conversas", { action: "list_contacts" })).contacts,
   });
   const registry = useQuery({
     queryKey: ["ariiatalk", "registry", userId],
     enabled: !!userId && (view === "contatos" || newContactOpen || ticketOpen),
-    staleTime: 10 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
     queryFn: () => talk<{ empresas: EmpresaOpt[]; unidades: UnidadeOpt[] }>("conversas", { action: "list_empresas_unidades" }),
   });
   const setContacts = (update: (rows: TalkContact[]) => TalkContact[]) =>
     qc.setQueryData<TalkContact[]>(["ariiatalk", "contacts", userId], (rows) => rows && update(rows));
 
-  // A new message in the open conversation refreshes its history (covers live updates and polling).
-  const selectedOrder = selected?.ordem;
-  const seenOrder = useRef<{ id: string | null; ordem?: string }>({ id: null });
+  // The chat is fetched again only when the open conversation got something for its timeline:
+  // a message, or a change of status, assignee, team or priority (by anyone, live or polled).
+  const selectedActivity = activitySignature(selected);
+  const seenActivity = useRef<{ id: string | null; activity: string }>({ id: null, activity: "" });
   useEffect(() => {
-    const prev = seenOrder.current;
-    seenOrder.current = { id: selectedId, ordem: selectedOrder };
-    if (selectedId && prev.id === selectedId && prev.ordem && selectedOrder && selectedOrder > prev.ordem) {
+    const prev = seenActivity.current;
+    seenActivity.current = { id: selectedId, activity: selectedActivity };
+    if (selectedId && prev.id === selectedId && prev.activity && selectedActivity && selectedActivity !== prev.activity) {
       void qc.invalidateQueries({ queryKey: talkKeys.messages(selectedId) });
     }
-  }, [selectedId, selectedOrder, qc]);
+  }, [selectedId, selectedActivity, qc]);
 
   // Opening a conversation marks it read for this attendant: reflect it at once.
   const historyLoaded = !history.isLoading && !history.isError;
@@ -155,8 +152,8 @@ export default function AriiaTalk() {
       if (error instanceof TalkError && error.code === "assignment_conflict") {
         const who = typeof error.data?.responsavel_nome === "string" ? error.data.responsavel_nome : null;
         toast.warning(who ? `${who} assumiu esta conversa antes de você.` : "O responsável desta conversa mudou antes da sua alteração.", { description: "Nada foi sobrescrito. A conversa foi atualizada." });
-        refreshLists(qc);
-        if (selectedRef.current) void qc.invalidateQueries({ queryKey: talkKeys.conversation(selectedRef.current) });
+        if (selectedRef.current) sync([selectedRef.current]);
+        else refreshLists(qc);
       } else {
         toast.error(talkErrorMessage(error, fallback));
       }
@@ -164,15 +161,15 @@ export default function AriiaTalk() {
     } finally {
       setBusy(false);
     }
-  }, [qc]);
+  }, [qc, sync]);
 
   const conversationAction = async (body: Record<string, unknown>, fallback: string) => {
     if (!selected) return false;
     const data = await run(() => talk<{ conversation: Conversation }>("conversas", { conversation_id: selected.id, ...body }), fallback);
     if (!data?.conversation) return false;
+    // The answer already updates the screen; the sync settles list membership and counters.
     applyConversation(qc, data.conversation);
-    refreshLists(qc);
-    void qc.invalidateQueries({ queryKey: talkKeys.messages(selected.id) });
+    sync([data.conversation.id]);
     return true;
   };
 
@@ -208,7 +205,7 @@ export default function AriiaTalk() {
     patchConversation(qc, id, (c) => ({ ...c, favorita }));
     const ok = await run(() => talk("conversas", { action: "toggle_favorite", conversation_id: id, favorita }), "Não foi possível atualizar os favoritos.");
     if (!ok) patchConversation(qc, id, (c) => ({ ...c, favorita: !favorita }));
-    refreshLists(qc);
+    else sync([id]);
   };
   const toggleTag = async (tag: Tag, add: boolean) => {
     if (!selected) return;
@@ -222,7 +219,7 @@ export default function AriiaTalk() {
     const ok = await run(() => talk("conversas", { action: "toggle_folder", conversation_id: id, folder_id: folder.id, add }), "Não foi possível atualizar as pastas.");
     if (!ok) return;
     patchConversation(qc, id, (c) => ({ ...c, pasta_ids: add ? [...new Set([...c.pasta_ids, folder.id])] : c.pasta_ids.filter((f) => f !== folder.id) }));
-    refreshLists(qc);
+    sync([id]);
   };
   const createTag = async (nome: string, cor: string) => {
     const data = await run(() => talk<{ tag: Tag }>("conversas", { action: "create_tag", nome, cor }), "Não foi possível criar a etiqueta.");
@@ -253,8 +250,8 @@ export default function AriiaTalk() {
 
   const afterMessage = (message: Message | undefined) => {
     if (message) history.upsertMessage(message);
-    refreshLists(qc);
-    if (selectedId) void qc.invalidateQueries({ queryKey: talkKeys.conversation(selectedId) });
+    const conversationId = message?.conversa_id ?? selectedId;
+    if (conversationId) sync([conversationId]);
   };
   const send = async (texto: string, replyTo: Message | null) => {
     if (!selected) return false;
@@ -262,7 +259,6 @@ export default function AriiaTalk() {
     try {
       const data = await talk<{ message: Message }>("mensagens", { action: "send", conversa_id: selected.id, texto, resposta_mensagem_id: replyTo?.id ?? null });
       afterMessage({ ...data.message, anotacoes: [] });
-      void qc.invalidateQueries({ queryKey: talkKeys.messages(selected.id) });
       return true;
     } catch (error) {
       // The failed message stays in the chat, marked, with "Tentar de novo".
@@ -295,7 +291,7 @@ export default function AriiaTalk() {
   };
   const editMessage = async (message: Message, texto: string) => {
     const ok = await run(() => talk("mensagens", { action: "edit", conversa_id: message.conversa_id, mensagem_id: message.id, texto }), "Não foi possível editar a mensagem.");
-    if (ok) { history.upsertMessage({ ...message, conteudo: texto, editada_em: new Date().toISOString() }); refreshLists(qc); }
+    if (ok) { history.upsertMessage({ ...message, conteudo: texto, editada_em: new Date().toISOString() }); sync([message.conversa_id]); }
     return !!ok;
   };
   const annotate = async (message: Message, values: { sinalizada: boolean; nota: string; marcacao: string }) => {
@@ -338,7 +334,7 @@ export default function AriiaTalk() {
     const data = await run(() => talk<{ conversation_id: string }>("conversas", { action: "start_conversation", contact_id: contact.id }), "Não foi possível abrir a conversa.");
     setStartingId(null);
     if (!data) return;
-    refreshLists(qc);
+    sync([data.conversation_id]);
     setParam({ view: null, c: data.conversation_id });
   };
 
