@@ -1,31 +1,20 @@
-
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { corsHeaders as sdkCorsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { z } from "npm:zod@3.25.76";
+import { serviceClient } from "../_shared/grafana.ts";
+import { requireAriiaTalkAccess, authErrorResponse } from "../_shared/authz.ts";
+import { ARIIATALK_ROLES, canUseAriiaTalk } from "../_shared/ariiatalkAccess.ts";
+import { cors, json, zUuid, zId, logFailure, logEvent, evolutionConfig, type Db } from "../_shared/ariiatalkCore.ts";
+import {
+  CONVERSATION_PAGE, CONVERSATION_PRIORITIES, CONVERSATION_STATUSES, QUEUES,
+  assignmentUpdate, likeTerm, pageWithCursor, statusUpdate,
+} from "../_shared/ariiatalkLifecycle.ts";
 import { isPhotoFresh, profilePictureUrl, whatsappNumber } from "./profilePicture.ts";
 import { ownsFolder } from "./folders.ts";
 import { contactEditSchema, editedContactValues } from "./contactEdit.ts";
-import {
-  serviceClient,
-} from "../_shared/grafana.ts";
-import {
-  requireAriiaTalkAccess,
-  authErrorResponse,
-} from "../_shared/authz.ts";
 
-const corsHeaders = {
-  ...sdkCorsHeaders,
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, x-ariia-token",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Content-Type": "application/json",
-};
-
-function jsonResponse(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: corsHeaders,
-  });
-}
+const SCOPE = "ariiatalk-conversas";
+type Caller = { id: number; nome?: string | null; permissao?: string | null };
+type Ctx = { db: Db; caller: Caller; body: Record<string, unknown> };
+type Handler = (ctx: Ctx) => Promise<Response>;
 
 function onlyDigits(v: unknown) {
   return String(v ?? "").replace(/\D/g, "");
@@ -45,664 +34,498 @@ function phoneVariants(d: string) {
   return [...set];
 }
 
-function safeTerm(v: unknown) {
-  return String(v ?? "").replace(/[,()*%\\]/g, " ").trim().slice(0, 80);
-}
-
 const CONTACT_SELECT =
   "id, nome, telefone, email, tipo, categoria, empresa_id, unidade_id, foto_whatsapp_url, whatsapp_grupo_jid, empresas(nome_fantasia, cor), unidades(nome_unidade)";
-
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  if (req.method !== "GET" && req.method !== "POST") {
-    return jsonResponse({ error: "method_not_allowed" }, 405);
-  }
-
-  try {
-    // Reutiliza a autenticação personalizada do Ariia.
-    const caller = await requireAriiaTalkAccess(req);
-
-    const db = serviceClient();
-
-    const { data: user, error: userError } = await db
-      .from("usuarios")
-      .select("id, ativo")
-      .eq("id", caller.id)
-      .maybeSingle();
-
-    if (userError || !user || user.ativo !== true) {
-      return jsonResponse({ error: "user_inactive_or_not_found" }, 403);
-    }
-
-    const { data: allowedTabs, error: tabsError } = await db.rpc(
-      "fn_user_allowed_tabs",
-      { _usuario_id: caller.id },
-    );
-
-    if (tabsError) {
-      console.error("[ariiatalk-conversas] Falha ao verificar permissões");
-      return jsonResponse({ error: "permission_check_failed" }, 500);
-    }
-
-    if (
-      !["ADMIN", "SUPERADMIN"].includes(caller.permissao) &&
-      true /* sem exceção por aba: só ADMIN/SUPERADMIN */
-    ) {
-      return jsonResponse({ error: "forbidden" }, 403);
-    }
-
-
-    if (req.method === "POST") {
-      let body: Record<string, any>;
-
-      try {
-        body = await req.json();
-      } catch {
-        return jsonResponse({ error: "invalid_json" }, 400);
-      }
-
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return jsonResponse({ error: "invalid_request" }, 400);
-      }
-
-      if (body.action === "set_conversation_instance") {
-        const conversationId = String(body.conversation_id ?? "").trim();
-        const instanceId = String(body.instancia_id ?? "").trim();
-        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        if (!uuidPattern.test(conversationId) || !uuidPattern.test(instanceId)) {
-          return jsonResponse({ error: "invalid_instance_selection" }, 400);
-        }
-
-        const [{ data: conversation, error: conversationError }, { data: instance, error: instanceError }] = await Promise.all([
-          db.from("ariiatalk_conversas").select("id, instancia_id, remote_jid").eq("id", conversationId).maybeSingle(),
-          db.from("ariiatalk_instancias").select("id").eq("id", instanceId).maybeSingle(),
-        ]);
-        if (conversationError || instanceError) return jsonResponse({ error: "instance_selection_query_failed" }, 500);
-        if (!conversation) return jsonResponse({ error: "conversation_not_found" }, 404);
-        if (!instance) return jsonResponse({ error: "instance_not_found" }, 404);
-        if (conversation.instancia_id === instanceId) return jsonResponse({ success: true });
-
-        const { data: duplicate, error: duplicateError } = await db.from("ariiatalk_conversas")
-          .select("id").eq("instancia_id", instanceId).eq("remote_jid", conversation.remote_jid).maybeSingle();
-        if (duplicateError) return jsonResponse({ error: "instance_selection_query_failed" }, 500);
-        if (duplicate) return jsonResponse({ error: "conversation_exists_on_instance" }, 409);
-
-        const { error: updateError } = await db.from("ariiatalk_conversas")
-          .update({ instancia_id: instanceId, atualizado_em: new Date().toISOString() }).eq("id", conversationId);
-        if (updateError) {
-          console.error("[ariiatalk-conversas] Falha ao trocar instância da conversa:", updateError.message);
-          return jsonResponse({ error: "conversation_instance_update_failed" }, 500);
-        }
-        return jsonResponse({ success: true, conversation_id: conversationId, instancia_id: instanceId });
-      }
-
-      if (body.action === "get_profile_picture") {
-        const conversationId = body.conversation_id;
-        const contactId = body.contact_id;
-        if (conversationId !== undefined && (typeof conversationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId))) {
-          return jsonResponse({ error: "invalid_conversation_id" }, 400);
-        }
-        if (!conversationId && (!Number.isInteger(contactId) || contactId <= 0)) {
-          return jsonResponse({ error: "invalid_contact_id" }, 400);
-        }
-        const conversationResult = conversationId ? await db.from("ariiatalk_conversas")
-          .select("id, contato_id, remote_jid, instancia_id, foto_url, foto_consultada_em")
-          .eq("id", conversationId).maybeSingle() : null;
-        if (conversationResult?.error) return jsonResponse({ error: "photo_query_failed" }, 500);
-        const conversation = conversationResult?.data;
-        if (conversationId && !conversation) return jsonResponse({ error: "conversation_not_found" }, 404);
-        const resolvedContactId = conversation ? conversation.contato_id : contactId;
-        const contactResult = resolvedContactId ? await db.from("contatos")
-          .select("id, telefone, foto_whatsapp_url, foto_whatsapp_consultada_em")
-          .eq("id", resolvedContactId).maybeSingle() : null;
-        if (contactResult?.error) return jsonResponse({ error: "photo_query_failed" }, 500);
-        const contact = contactResult?.data;
-        if (!conversation && !contact) return jsonResponse({ error: "contact_not_found" }, 404);
-
-        if (conversation && isPhotoFresh(conversation.foto_consultada_em)) {
-          return jsonResponse({ photo_url: profilePictureUrl(conversation.foto_url) });
-        }
-        if (contact && isPhotoFresh(contact.foto_whatsapp_consultada_em)) {
-          return jsonResponse({ photo_url: profilePictureUrl(contact.foto_whatsapp_url) });
-        }
-        const number = whatsappNumber(conversation?.remote_jid ?? contact?.telefone);
-        if (!number) return jsonResponse({ photo_url: null });
-        // Use the conversation's actual instance; contacts without conversations
-        // use a connected instance. Never accept an arbitrary URL or number.
-        let instanceId = conversation?.instancia_id;
-        if (!instanceId && contact) {
-          const { data: linked } = await db.from("ariiatalk_conversas")
-            .select("instancia_id").eq("contato_id", contact.id)
-            .order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
-          instanceId = linked?.[0]?.instancia_id;
-        }
-        const instanceQuery = db.from("ariiatalk_instancias").select("id, evolution_instance_name, status");
-        const { data: instances, error: instanceError } = instanceId
-          ? await instanceQuery.eq("id", instanceId).limit(1)
-          : await instanceQuery.eq("status", "connected").order("criado_em").limit(1);
-        const instance = instances?.[0];
-        if (instanceError || !instance || instance.status !== "connected") {
-          return jsonResponse({ error: "photo_instance_unavailable" }, 503);
-        }
-        const apiUrl = Deno.env.get("EVOLUTION_API_URL")?.replace(/\/+$/, "");
-        const apiKey = Deno.env.get("EVOLUTION_API_KEY");
-        if (!apiUrl || !apiKey) return jsonResponse({ error: "evolution_secrets_not_configured" }, 503);
-        let photoUrl: string | null;
-        try {
-          const result = await fetch(`${apiUrl}/chat/fetchProfilePictureUrl/${encodeURIComponent(instance.evolution_instance_name)}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", apikey: apiKey },
-            body: JSON.stringify({ number }),
-            signal: AbortSignal.timeout(8000),
-          });
-          if (!result.ok) {
-            console.warn("[ariiatalk-conversas] Profile picture API status:", result.status);
-            return jsonResponse({ error: "profile_picture_fetch_failed" }, 502);
-          }
-          const picture = await result.json();
-          photoUrl = profilePictureUrl(picture?.profilePictureUrl);
-        } catch {
-          return jsonResponse({ error: "profile_picture_fetch_failed" }, 502);
-        }
-        // Successful no-photo results are cached too; failures never erase a photo.
-        const checkedAt = new Date().toISOString();
-        const writes = [];
-        if (contact) writes.push(db.from("contatos").update({ foto_whatsapp_url: photoUrl, foto_whatsapp_consultada_em: checkedAt }).eq("id", contact.id));
-        writes.push(db.from("ariiatalk_conversas").update({ foto_url: photoUrl, foto_consultada_em: checkedAt })
-          .eq("instancia_id", instance.id).eq("remote_jid", number.includes("@") ? number : `${number}@s.whatsapp.net`));
-        const results = await Promise.all(writes);
-        if (results.some(result => result.error)) console.warn("[ariiatalk-conversas] Profile picture cache update failed");
-        return jsonResponse({ photo_url: photoUrl });
-      }
-
-      if (body.action === "list_contacts") {
-        const contacts: unknown[] = [];
-        for (let offset = 0; ; offset += 1000) {
-        const { data: page, error: contactsError } = await db
-          .from("contatos")
-          .select(CONTACT_SELECT)
-          .in("tipo", ["responsavel", "pessoa", "contato"])
-          .order("nome", { ascending: true }).order("id")
-          .range(offset, offset + 999);
-
-        if (contactsError) {
-          console.error("[ariiatalk-conversas] Erro ao consultar contatos:", contactsError.message);
-          return jsonResponse({ error: "contact_query_failed" }, 500);
-        }
-
-        contacts.push(...(page ?? []));
-        if (!page || page.length < 1000) break;
-        }
-        return jsonResponse({ contacts });
-      }
-
-      if (body.action === "link_contact") {
-        const conversationId = String(body.conversation_id ?? "").trim();
-        const contactId = body.contact_id;
-
-        if (!conversationId) {
-          return jsonResponse({ error: "conversation_id_required" }, 400);
-        }
-
-        if (
-          contactId !== null &&
-          contactId !== undefined &&
-          (!Number.isInteger(contactId) || contactId <= 0)
-        ) {
-          return jsonResponse({ error: "invalid_contact_id" }, 400);
-        }
-
-        const { data: conversation, error: conversationError } = await db
-          .from("ariiatalk_conversas")
-          .select("id")
-          .eq("id", conversationId)
-          .maybeSingle();
-
-        if (conversationError || !conversation) {
-          return jsonResponse({ error: "conversation_not_found" }, 404);
-        }
-
-        if (contactId !== null && contactId !== undefined) {
-          const { data: contact, error: contactError } = await db
-            .from("contatos")
-            .select("id")
-            .eq("id", contactId)
-            .maybeSingle();
-
-          if (contactError || !contact) {
-            return jsonResponse({ error: "contact_not_found" }, 404);
-          }
-        }
-
-        const { error: updateError } = await db
-          .from("ariiatalk_conversas")
-          .update({ contato_id: contactId ?? null })
-          .eq("id", conversationId);
-
-        if (updateError) {
-          console.error("[ariiatalk-conversas] Erro ao associar contato:", updateError.message);
-          return jsonResponse({ error: "contact_link_failed" }, 500);
-        }
-
-        return jsonResponse({ success: true, conversation_id: conversationId, contato_id: contactId ?? null });
-      }
-
-
-      if (body.action === "assign_conversation") {
-        const conversationId = String(body.conversation_id ?? "").trim();
-        if (!conversationId) return jsonResponse({ error: "conversation_id_required" }, 400);
-
-        let targetId: number | null;
-        if (typeof body.assign_to_me === "boolean") {
-          targetId = body.assign_to_me ? caller.id : null;
-        } else if (body.responsavel_id === null) {
-          targetId = null;
-        } else if (Number.isInteger(body.responsavel_id) && body.responsavel_id > 0) {
-          targetId = body.responsavel_id;
-        } else {
-          return jsonResponse({ error: "responsavel_required" }, 400);
-        }
-
-        if (targetId !== null && targetId !== caller.id) {
-          const { data: target } = await db
-            .from("usuarios")
-            .select("id, ativo, email, permissao")
-            .eq("id", targetId)
-            .maybeSingle();
-          const email = String(target?.email ?? "").toLowerCase();
-          if (!target || !target.ativo || !email.endsWith("@2lock.com.br") ||
-              String(target.permissao ?? "").toUpperCase() === "CLIENTE") {
-            return jsonResponse({ error: "invalid_responsavel" }, 400);
-          }
-        }
-
-        const { data: conversation } = await db
-          .from("ariiatalk_conversas").select("id, responsavel_id").eq("id", conversationId).maybeSingle();
-        if (!conversation) return jsonResponse({ error: "conversation_not_found" }, 404);
-
-        const now = new Date().toISOString();
-        // Atribuição é interna: nada é enviado ao contato do WhatsApp.
-        const { error: updateError } = await db
-          .from("ariiatalk_conversas")
-          .update({ responsavel_id: targetId, atribuido_por: caller.id, atribuido_em: now, atualizado_em: now })
-          .eq("id", conversationId);
-        if (updateError) {
-          console.error("[ariiatalk-conversas] Erro ao atribuir conversa:", updateError.message);
-          return jsonResponse({ error: "conversation_assignment_failed" }, 500);
-        }
-
-        await db.from("user_audit_log").insert({
-          usuario_id: targetId ?? conversation.responsavel_id ?? caller.id,
-          actor_usuario_id: caller.id,
-          acao: targetId ? "ariiatalk_atribuir_conversa" : "ariiatalk_remover_atribuicao",
-          detalhe: { conversa_id: conversationId, anterior: conversation.responsavel_id, novo: targetId },
-        });
-
-        return jsonResponse({ success: true, conversation_id: conversationId, responsavel_id: targetId });
-      }
-
-      if (body.action === "set_status") {
-        const conversationId = String(body.conversation_id ?? "").trim();
-        const status = body.status;
-        if (!conversationId || !["open", "closed"].includes(status)) {
-          return jsonResponse({ error: "invalid_status" }, 400);
-        }
-        const now = new Date().toISOString();
-        const { error: updateError } = await db
-          .from("ariiatalk_conversas")
-          .update({
-            status,
-            encerrado_em: status === "closed" ? now : null,
-            encerrado_por: status === "closed" ? caller.id : null,
-            atualizado_em: now,
-          })
-          .eq("id", conversationId);
-        if (updateError) return jsonResponse({ error: "status_update_failed" }, 500);
-        return jsonResponse({ success: true });
-      }
-
-      if (body.action === "list_staff") {
-        const { data: staff, error: staffError } = await db
-          .from("usuarios")
-          .select("id, nome, email, permissao")
-          .eq("ativo", true)
-          .ilike("email", "%@2lock.com.br")
-          .order("nome");
-        if (staffError) return jsonResponse({ error: "staff_query_failed" }, 500);
-        return jsonResponse({
-          staff: (staff ?? [])
-            .filter((u) => String(u.permissao ?? "").toUpperCase() !== "CLIENTE")
-            .map((u) => ({ id: u.id, nome: u.nome })),
-        });
-      }
-
-      if (body.action === "list_empresas_unidades") {
-        const [{ data: empresas }, { data: unidades }] = await Promise.all([
-          db.from("empresas").select("id, nome_fantasia, cor").order("nome_fantasia"),
-          db.from("unidades").select("id, nome_unidade, empresa_id").order("nome_unidade").limit(5000),
-        ]);
-        return jsonResponse({ empresas: empresas ?? [], unidades: unidades ?? [] });
-      }
-
-      if (body.action === "search") {
-        const term = safeTerm(body.term);
-        if (term.length < 2) return jsonResponse({ contacts: [], conversations: [] });
-        const digits = onlyDigits(term);
-        const variants = digits.length >= 4 ? phoneVariants(digits.replace(/^0+/, "")) : [];
-
-        const contactOr = [`nome.ilike.%${term}%`, ...variants.map((v) => `telefone.ilike.%${v}%`)].join(",");
-        const convOr = [`nome_contato.ilike.%${term}%`, ...variants.map((v) => `remote_jid.ilike.%${v}%`)].join(",");
-
-        const [contactsRes, convRes] = await Promise.all([
-          db.from("contatos").select(CONTACT_SELECT).or(contactOr).order("nome").limit(20),
-          db.from("ariiatalk_conversas")
-            .select("id, contato_id, nome_contato, remote_jid, status, responsavel_id, ultima_mensagem_em")
-            .or(convOr).order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(20),
-        ]);
-        if (contactsRes.error || convRes.error) {
-          console.error("[ariiatalk-conversas] Erro na pesquisa:", contactsRes.error ?? convRes.error);
-          return jsonResponse({ error: "search_failed" }, 500);
-        }
-
-        // Também traz conversas dos contatos encontrados (vinculadas por contato_id).
-        const contactIds = (contactsRes.data ?? []).map((c: any) => c.id);
-        let linked: any[] = [];
-        if (contactIds.length) {
-          const { data } = await db.from("ariiatalk_conversas")
-            .select("id, contato_id, nome_contato, remote_jid, status, responsavel_id, ultima_mensagem_em")
-            .in("contato_id", contactIds);
-          linked = data ?? [];
-        }
-        const convMap = new Map<string, any>();
-        [...(convRes.data ?? []), ...linked].forEach((c) => convMap.set(c.id, c));
-        return jsonResponse({ contacts: contactsRes.data ?? [], conversations: [...convMap.values()] });
-      }
-
-      if (body.action === "edit_contact") {
-        const parsed = contactEditSchema.safeParse(body);
-        if (!parsed.success) return jsonResponse({ error: "invalid_contact" }, 400);
-        const input = parsed.data;
-        const { data: existing, error: lookupError } = await db.from("contatos").select("id, telefone").eq("id", input.contact_id).maybeSingle();
-        if (lookupError) return jsonResponse({ error: "contact_query_failed" }, 500);
-        if (!existing) return jsonResponse({ error: "contact_not_found" }, 404);
-        if (input.telefone) {
-          const canonical = normalizePhone(input.telefone);
-          const variants = canonical ? phoneVariants(canonical) : [input.telefone];
-          const { data: duplicates, error: duplicateError } = await db.from("contatos").select("id").in("telefone", variants).neq("id", input.contact_id).limit(1);
-          if (duplicateError) return jsonResponse({ error: "contact_query_failed" }, 500);
-          if (duplicates?.length) return jsonResponse({ error: "duplicate_phone" }, 409);
-        }
-        // Only editable identity fields change; company/unit scope and conversation
-        // IDs, remote JIDs, assignments and messages are deliberately untouched.
-        const { data: contact, error: updateError } = await db.from("contatos")
-          .update(editedContactValues(input, existing.telefone)).eq("id", input.contact_id).select(CONTACT_SELECT).single();
-        if (updateError) return jsonResponse({ error: "contact_update_failed" }, 500);
-        return jsonResponse({ contact });
-      }
-
-      if (body.action === "delete_contact") {
-        const contactId = Number(body.contact_id);
-        if (!Number.isInteger(contactId) || contactId <= 0) return jsonResponse({ error: "invalid_contact" }, 400);
-        // Conversations and messages are kept as history; only the link is cleared.
-        const { error: unlinkError } = await db.from("ariiatalk_conversas").update({ contato_id: null }).eq("contato_id", contactId);
-        if (unlinkError) return jsonResponse({ error: "contact_delete_failed" }, 500);
-        const { error: deleteError } = await db.from("contatos").delete().eq("id", contactId);
-        if (deleteError) return jsonResponse({ error: deleteError.code === "23503" ? "contact_in_use" : "contact_delete_failed" }, deleteError.code === "23503" ? 409 : 500);
-        return jsonResponse({ success: true, contact_id: contactId });
-      }
-
-      if (body.action === "create_contact") {
-        const nome = String(body.nome ?? "").trim().replace(/\s+/g, " ");
-        const telefone = normalizePhone(body.telefone);
-        const empresaId = body.empresa_id ? Number(body.empresa_id) : null;
-        const unidadeId = body.unidade_id ? Number(body.unidade_id) : null;
-        const categoria = String(body.categoria ?? "").trim().slice(0, 40) || null;
-
-        if (nome.length < 2 || nome.length > 120) return jsonResponse({ error: "invalid_name" }, 400);
-        if (!telefone) return jsonResponse({ error: "invalid_phone" }, 400);
-        if ((empresaId !== null && !Number.isInteger(empresaId)) || (unidadeId !== null && !Number.isInteger(unidadeId))) {
-          return jsonResponse({ error: "invalid_reference" }, 400);
-        }
-
-        let finalEmpresa = empresaId;
-        if (unidadeId !== null) {
-          const { data: un } = await db.from("unidades").select("id, empresa_id").eq("id", unidadeId).maybeSingle();
-          if (!un) return jsonResponse({ error: "unidade_not_found" }, 400);
-          if (empresaId !== null && un.empresa_id !== empresaId) return jsonResponse({ error: "unidade_outside_empresa" }, 400);
-          finalEmpresa = un.empresa_id;
-        }
-        if (finalEmpresa !== null) {
-          const { data: em } = await db.from("empresas").select("id").eq("id", finalEmpresa).maybeSingle();
-          if (!em) return jsonResponse({ error: "empresa_not_found" }, 400);
-        }
-
-        const { data: dup } = await db.from("contatos").select(CONTACT_SELECT)
-          .in("telefone", phoneVariants(telefone)).limit(1);
-        if (dup && dup.length) return jsonResponse({ error: "duplicate_phone", contact: dup[0] }, 409);
-
-        const { data: created, error: insertError } = await db.from("contatos")
-          .insert({ nome, telefone, empresa_id: finalEmpresa, unidade_id: unidadeId, categoria, tipo: "contato" })
-          .select(CONTACT_SELECT).single();
-        if (insertError) {
-          console.error("[ariiatalk-conversas] Erro ao criar contato:", insertError.message);
-          return jsonResponse({ error: "contact_create_failed" }, 500);
-        }
-        return jsonResponse({ contact: created });
-      }
-
-      if (body.action === "start_conversation") {
-        const contactId = Number(body.contact_id);
-        if (!Number.isInteger(contactId) || contactId <= 0) return jsonResponse({ error: "invalid_contact_id" }, 400);
-        const { data: contact } = await db.from("contatos").select("id, nome, telefone, whatsapp_grupo_jid").eq("id", contactId).maybeSingle();
-        if (!contact) return jsonResponse({ error: "contact_not_found" }, 404);
-        if (contact.whatsapp_grupo_jid) {
-          // Grupo: reabre a conversa existente pelo JID do grupo, preservando o histórico.
-          const { data: groupConv, error: groupConvError } = await db.from("ariiatalk_conversas")
-            .select("id, contato_id").eq("remote_jid", contact.whatsapp_grupo_jid)
-            .order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
-          if (groupConvError) return jsonResponse({ error: "conversation_query_failed" }, 500);
-          if (groupConv?.length) {
-            await db.from("ariiatalk_conversas").update({ status: "open", ...(groupConv[0].contato_id ? {} : { contato_id: contactId }) }).eq("id", groupConv[0].id);
-            return jsonResponse({ conversation_id: groupConv[0].id, created: false });
-          }
-          return jsonResponse({ error: "group_conversation_not_found" }, 404);
-        }
-        const phone = normalizePhone(contact.telefone);
-        if (!phone) return jsonResponse({ error: "contact_without_valid_phone" }, 400);
-
-        let instanceId = String(body.instancia_id ?? "").trim();
-        if (!instanceId) {
-          // Reutiliza o histórico vinculado ao contato antes de escolher outra instância.
-          const { data: linked, error: linkedError } = await db.from("ariiatalk_conversas")
-            .select("id").eq("contato_id", contactId)
-            .order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
-          if (linkedError) return jsonResponse({ error: "conversation_query_failed" }, 500);
-          if (linked?.length) return jsonResponse({ conversation_id: linked[0].id, created: false });
-          const { data: inst } = await db.from("ariiatalk_instancias").select("id, status")
-            .order("criado_em").limit(20);
-          const chosen = (inst ?? []).find((i) => i.status === "connected") ?? (inst ?? [])[0];
-          if (!chosen) return jsonResponse({ error: "no_instance" }, 400);
-          instanceId = chosen.id;
-        }
-
-        const jid = `${phone}@s.whatsapp.net`;
-        // Evita duplicar: reutiliza conversa do mesmo número/instância ou vinculada ao contato.
-        const { data: existing } = await db.from("ariiatalk_conversas").select("id, contato_id")
-          .eq("instancia_id", instanceId).in("remote_jid", phoneVariants(phone).map((p) => `${p}@s.whatsapp.net`))
-          .limit(1);
-        if (existing && existing.length) {
-          if (!existing[0].contato_id) {
-            await db.from("ariiatalk_conversas").update({ contato_id: contactId }).eq("id", existing[0].id);
-          }
-          return jsonResponse({ conversation_id: existing[0].id, created: false });
-        }
-
-        const { data: created, error: createError } = await db.from("ariiatalk_conversas")
-          .insert({ instancia_id: instanceId, remote_jid: jid, contato_id: contactId, nome_contato: contact.nome, status: "open", nao_lidas: 0 })
-          .select("id").single();
-        if (createError) {
-          console.error("[ariiatalk-conversas] Erro ao iniciar conversa:", createError.message);
-          return jsonResponse({ error: "conversation_create_failed" }, 500);
-        }
-        return jsonResponse({ conversation_id: created.id, created: true });
-      }
-
-      if (body.action === "list_notes") {
-        const contactId = Number(body.contact_id);
-        if (!Number.isInteger(contactId) || contactId <= 0) return jsonResponse({ error: "invalid_contact_id" }, 400);
-        const { data, error: notesError } = await db.from("ariiatalk_contato_notas")
-          .select("id, texto, criado_em, usuario_id, usuarios(nome)")
-          .eq("contato_id", contactId).order("criado_em", { ascending: false }).limit(200);
-        if (notesError) return jsonResponse({ error: "notes_query_failed" }, 500);
-        return jsonResponse({ notes: data ?? [] });
-      }
-
-      if (body.action === "add_note") {
-        const contactId = Number(body.contact_id);
-        const texto = String(body.texto ?? "").trim();
-        if (!Number.isInteger(contactId) || contactId <= 0) return jsonResponse({ error: "invalid_contact_id" }, 400);
-        if (!texto || texto.length > 2000) return jsonResponse({ error: "invalid_note" }, 400);
-        const { data: ct } = await db.from("contatos").select("id").eq("id", contactId).maybeSingle();
-        if (!ct) return jsonResponse({ error: "contact_not_found" }, 404);
-        const { data, error: insErr } = await db.from("ariiatalk_contato_notas")
-          .insert({ contato_id: contactId, usuario_id: caller.id, texto })
-          .select("id, texto, criado_em, usuario_id, usuarios(nome)").single();
-        if (insErr) return jsonResponse({ error: "note_save_failed" }, 500);
-        return jsonResponse({ note: data });
-      }
-
-      if (body.action === "delete_note") {
-        const noteId = String(body.note_id ?? "");
-        const { data: note } = await db.from("ariiatalk_contato_notas").select("id, usuario_id").eq("id", noteId).maybeSingle();
-        if (!note) return jsonResponse({ error: "note_not_found" }, 404);
-        const isAdmin = ["ADMIN", "SUPERADMIN"].includes(String(caller.permissao ?? "").toUpperCase());
-        if (note.usuario_id !== caller.id && !isAdmin) return jsonResponse({ error: "forbidden" }, 403);
-        await db.from("ariiatalk_contato_notas").delete().eq("id", noteId);
-        return jsonResponse({ success: true });
-      }
-
-      if (body.action === "list_folders") {
-        const { data, error: fErr } = await db.from("ariiatalk_pastas").select("id, nome, cor").eq("criado_por", caller.id).order("nome");
-        if (fErr) return jsonResponse({ error: "folders_query_failed" }, 500);
-        return jsonResponse({ folders: data ?? [] });
-      }
-
-      if (body.action === "create_folder") {
-        const nome = String(body.nome ?? "").trim().replace(/\s+/g, " ");
-        const cor = typeof body.cor === "string" ? body.cor.slice(0, 20) : null;
-        if (nome.length < 1 || nome.length > 60) return jsonResponse({ error: "invalid_name" }, 400);
-        const { data, error: cErr } = await db.from("ariiatalk_pastas")
-          .insert({ nome, cor, criado_por: caller.id }).select("id, nome, cor").single();
-        if (cErr) return jsonResponse({ error: cErr.code === "23505" ? "folder_exists" : "folder_create_failed" }, cErr.code === "23505" ? 409 : 500);
-        return jsonResponse({ folder: data });
-      }
-
-      if (body.action === "delete_folder") {
-        const folderId = String(body.folder_id ?? "");
-        const { data: folder, error: folderError } = await db.from("ariiatalk_pastas").select("criado_por").eq("id", folderId).eq("criado_por", caller.id).maybeSingle();
-        if (folderError) return jsonResponse({ error: "folders_query_failed" }, 500);
-        if (!ownsFolder(folder, caller.id)) return jsonResponse({ error: "folder_not_found" }, 404);
-        const { error: dErr } = await db.from("ariiatalk_pastas").delete().eq("id", folderId).eq("criado_por", caller.id);
-        if (dErr) return jsonResponse({ error: "folder_delete_failed" }, 500);
-        return jsonResponse({ success: true });
-      }
-
-      if (body.action === "toggle_folder") {
-        const conversationId = String(body.conversation_id ?? "").trim();
-        const folderId = String(body.folder_id ?? "").trim();
-        if (!conversationId || !folderId || typeof body.add !== "boolean") return jsonResponse({ error: "invalid_request" }, 400);
-        const { data: folder, error: folderError } = await db.from("ariiatalk_pastas").select("criado_por").eq("id", folderId).eq("criado_por", caller.id).maybeSingle();
-        if (folderError) return jsonResponse({ error: "folders_query_failed" }, 500);
-        if (!ownsFolder(folder, caller.id)) return jsonResponse({ error: "folder_not_found" }, 404);
-        const { data: conversation, error: conversationError } = await db.from("ariiatalk_conversas").select("id").eq("id", conversationId).maybeSingle();
-        if (conversationError || !conversation) return jsonResponse({ error: "conversation_not_found" }, 404);
-        if (body.add === true) {
-          const { error: aErr } = await db.from("ariiatalk_conversa_pastas")
-            .upsert({ conversa_id: conversationId, pasta_id: folderId, adicionado_por: caller.id }, { onConflict: "conversa_id,pasta_id" });
-          if (aErr) return jsonResponse({ error: "folder_link_failed" }, 500);
-        } else {
-          const { error: removeError } = await db.from("ariiatalk_conversa_pastas").delete().eq("conversa_id", conversationId).eq("pasta_id", folderId);
-          if (removeError) return jsonResponse({ error: "folder_link_failed" }, 500);
-        }
-        return jsonResponse({ success: true });
-      }
-
-      console.warn("[ariiatalk-conversas] Ação desconhecida:", String(body.action));
-      return jsonResponse({ error: "unknown_action", action: String(body.action ?? "") }, 400);
-    }
-
-    const selectedId = new URL(req.url).searchParams.get("conversation_id");
-    if (selectedId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedId)) {
-      return jsonResponse({ error: "invalid_conversation_id" }, 400);
-    }
-    const selection = `
-        id,
-        instancia_id,
-        remote_jid,
-        contato_id,
-        nome_contato,
-        foto_url,
-        ultima_mensagem,
-        ultima_mensagem_em,
-        nao_lidas,
-        status,
-        is_grupo,
-        responsavel_id,
-        atribuido_em,
-        criado_em,
-        ariiatalk_instancias (
-          id,
-          nome,
-          telefone,
-          status
-        )
-      `;
-    const { data: conversations, error } = await db
-      .from("ariiatalk_conversas")
-      .select(selection)
-      .order("ultima_mensagem_em", {
-        ascending: false,
-        nullsFirst: false,
-      })
-      .limit(300);
-
-    if (error) {
-      console.error("[ariiatalk-conversas] Erro ao consultar conversas:", error.message);
-      return jsonResponse({ error: "conversation_query_failed" }, 500);
-    }
-
-    const rows = conversations ?? [];
-    if (selectedId && !rows.some(r => r.id === selectedId)) {
-      const { data: selected, error: selectedError } = await db.from("ariiatalk_conversas").select(selection).eq("id", selectedId).maybeSingle();
-      if (selectedError) return jsonResponse({ error: "conversation_query_failed" }, 500);
-      if (selected) rows.push(selected);
-    }
-    const [{ data: unread }, staffRes, contactsRes, foldersRes] = await Promise.all([
-      db.rpc("fn_ariiatalk_nao_lidas", { _usuario_id: caller.id }),
-      db.from("usuarios").select("id, nome").in("id", [...new Set(rows.map((r: any) => r.responsavel_id).filter(Boolean))]),
-      db.from("contatos").select(CONTACT_SELECT).in("id", [...new Set(rows.map((r: any) => r.contato_id).filter(Boolean))]),
-      db.from("ariiatalk_conversa_pastas").select("conversa_id, pasta_id, ariiatalk_pastas!inner(criado_por)").eq("ariiatalk_pastas.criado_por", caller.id).in("conversa_id", rows.map((r: any) => r.id)),
+const TAG_COLORS = ["azul", "violeta", "ciano", "ambar", "rosa", "laranja", "vermelho", "grafite"] as const;
+
+const zCursor = z.object({ em: z.string().max(40).refine((v) => !Number.isNaN(Date.parse(v))), id: zUuid });
+const ListInput = z.object({
+  fila: z.enum(QUEUES).default("todas"),
+  equipe_id: zId.nullish(),
+  pasta_id: zUuid.nullish(),
+  instancia_id: zUuid.nullish(),
+  etiqueta_id: zUuid.nullish(),
+  prioridade: z.enum(CONVERSATION_PRIORITIES).nullish(),
+  busca: z.string().max(80).nullish(),
+  cursor: zCursor.nullish(),
+});
+const Target = z.object({ conversation_id: zUuid });
+
+async function listRows(db: Db, callerId: number, input: Partial<z.infer<typeof ListInput>> & { conversa_id?: string }) {
+  const { data, error } = await db.rpc("fn_ariiatalk_listar", {
+    _usuario_id: callerId,
+    _fila: input.fila ?? "todas",
+    _equipe_id: input.equipe_id ?? null,
+    _pasta_id: input.pasta_id ?? null,
+    _instancia_id: input.instancia_id ?? null,
+    _etiqueta_id: input.etiqueta_id ?? null,
+    _prioridade: input.prioridade ?? null,
+    _busca: likeTerm(input.busca),
+    _cursor_em: input.cursor?.em ?? null,
+    _cursor_id: input.cursor?.id ?? null,
+    _limite: CONVERSATION_PAGE,
+    _conversa_id: input.conversa_id ?? null,
+  });
+  if (error) throw error;
+  return (data ?? []) as Array<Record<string, any>>;
+}
+
+async function counters(db: Db, callerId: number) {
+  const { data, error } = await db.rpc("fn_ariiatalk_contadores", { _usuario_id: callerId });
+  if (error) throw error;
+  return data ?? {};
+}
+
+async function conversationRow(db: Db, callerId: number, id: string) {
+  return (await listRows(db, callerId, { conversa_id: id }))[0] ?? null;
+}
+
+async function userName(db: Db, id: number | null) {
+  if (!id) return null;
+  const { data } = await db.from("usuarios").select("nome").eq("id", id).maybeSingle();
+  return data?.nome ?? null;
+}
+
+const handlers: Record<string, Handler> = {
+  // Everything the screen caches: one request when the module opens.
+  async bootstrap({ db, caller }) {
+    const [staff, equipes, instancias, etiquetas, pastas, contadores] = await Promise.all([
+      db.from("usuarios").select("id, nome").eq("ativo", true).in("permissao", [...ARIIATALK_ROLES]).order("nome"),
+      db.from("support_groups").select("id, nome").eq("ativo", true).order("nome"),
+      db.from("ariiatalk_instancias").select("id, nome, telefone, status, equipe_id").order("nome"),
+      db.from("ariiatalk_etiquetas").select("id, nome, cor").order("nome"),
+      db.from("ariiatalk_pastas").select("id, nome, cor").eq("criado_por", caller.id).order("nome"),
+      counters(db, caller.id),
     ]);
-    const folderMap = new Map<string, string[]>();
-    (foldersRes.data ?? []).forEach((f: any) => folderMap.set(f.conversa_id, [...(folderMap.get(f.conversa_id) ?? []), f.pasta_id]));
-    const unreadMap = new Map<string, number>((unread ?? []).map((u: any) => [u.conversa_id, Number(u.nao_lidas)]));
-    const staffMap = new Map<number, string>((staffRes.data ?? []).map((u: any) => [u.id, u.nome]));
-    const contactMap = new Map<number, any>((contactsRes.data ?? []).map((c: any) => [c.id, c]));
-
-    return jsonResponse({
-      conversations: rows.map((r: any) => ({
-        ...r,
-        nao_lidas: unreadMap.get(r.id) ?? 0,
-        responsavel_nome: r.responsavel_id ? staffMap.get(r.responsavel_id) ?? null : null,
-        contato: r.contato_id ? contactMap.get(r.contato_id) ?? null : null,
-        pasta_ids: folderMap.get(r.id) ?? [],
-      })),
+    const failed = [staff, equipes, instancias, etiquetas, pastas].find((r) => r.error);
+    if (failed?.error) { logFailure(SCOPE, "bootstrap_failed", failed.error); return json({ error: "bootstrap_failed" }, 500); }
+    return json({
+      staff: staff.data ?? [], equipes: equipes.data ?? [], instancias: instancias.data ?? [],
+      etiquetas: etiquetas.data ?? [], pastas: pastas.data ?? [], contadores,
     });
+  },
+
+  async counters({ db, caller }) {
+    return json({ contadores: await counters(db, caller.id) });
+  },
+
+  async list({ db, caller, body }) {
+    const parsed = ListInput.safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_filters" }, 400);
+    const rows = await listRows(db, caller.id, parsed.data);
+    const page = pageWithCursor(rows, CONVERSATION_PAGE, (r) => ({ em: r.ordem, id: r.id }));
+    return json({ conversations: page.rows, next_cursor: page.next_cursor });
+  },
+
+  async get({ db, caller, body }) {
+    const parsed = Target.safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_conversation_id" }, 400);
+    const conversation = await conversationRow(db, caller.id, parsed.data.conversation_id);
+    return conversation ? json({ conversation }) : json({ error: "conversation_not_found" }, 404);
+  },
+
+  // Assignment with a lock: the update only lands if the assignee is still the one the caller saw.
+  async assign({ db, caller, body }) {
+    const parsed = Target.extend({ responsavel_id: zId.nullable(), esperado: zId.nullable() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_assignment" }, 400);
+    const { conversation_id, responsavel_id: targetId, esperado } = parsed.data;
+
+    if (targetId !== null && targetId !== caller.id) {
+      const { data: target } = await db.from("usuarios").select("id, ativo, permissao").eq("id", targetId).maybeSingle();
+      if (!canUseAriiaTalk(target)) return json({ error: "invalid_responsavel" }, 400);
+    }
+    const { data: current, error: lookupError } = await db.from("ariiatalk_conversas")
+      .select("id, status, responsavel_id").eq("id", conversation_id).maybeSingle();
+    if (lookupError) { logFailure(SCOPE, "assign_lookup_failed", lookupError); return json({ error: "conversation_query_failed" }, 500); }
+    if (!current) return json({ error: "conversation_not_found" }, 404);
+
+    let update = db.from("ariiatalk_conversas")
+      .update(assignmentUpdate(current, targetId, caller.id, new Date().toISOString()))
+      .eq("id", conversation_id);
+    update = esperado === null ? update.is("responsavel_id", null) : update.eq("responsavel_id", esperado);
+    const { data: changed, error: updateError } = await update.select("id");
+    if (updateError) { logFailure(SCOPE, "assign_failed", updateError); return json({ error: "conversation_assignment_failed" }, 500); }
+
+    if (!changed?.length) {
+      const { data: latest } = await db.from("ariiatalk_conversas").select("responsavel_id").eq("id", conversation_id).maybeSingle();
+      return json({
+        error: "assignment_conflict",
+        responsavel_id: latest?.responsavel_id ?? null,
+        responsavel_nome: await userName(db, latest?.responsavel_id ?? null),
+      }, 409);
+    }
+    if (current.responsavel_id !== targetId) {
+      const [de, para] = await Promise.all([userName(db, current.responsavel_id), userName(db, targetId)]);
+      await logEvent(db, conversation_id, "responsavel", caller.id, { de: current.responsavel_id, de_nome: de, para: targetId, para_nome: para });
+    }
+    return json({ conversation: await conversationRow(db, caller.id, conversation_id) });
+  },
+
+  async set_team({ db, caller, body }) {
+    const parsed = Target.extend({ equipe_id: zId.nullable() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_team" }, 400);
+    const { conversation_id, equipe_id } = parsed.data;
+    let equipeNome: string | null = null;
+    if (equipe_id !== null) {
+      const { data: team } = await db.from("support_groups").select("id, nome, ativo").eq("id", equipe_id).maybeSingle();
+      if (!team || team.ativo !== true) return json({ error: "invalid_team" }, 400);
+      equipeNome = team.nome;
+    }
+    const { data: current } = await db.from("ariiatalk_conversas").select("id, equipe_id").eq("id", conversation_id).maybeSingle();
+    if (!current) return json({ error: "conversation_not_found" }, 404);
+    const { error } = await db.from("ariiatalk_conversas")
+      .update({ equipe_id, atualizado_em: new Date().toISOString() }).eq("id", conversation_id);
+    if (error) { logFailure(SCOPE, "team_update_failed", error); return json({ error: "team_update_failed" }, 500); }
+    if (current.equipe_id !== equipe_id) await logEvent(db, conversation_id, "equipe", caller.id, { de: current.equipe_id, para: equipe_id, para_nome: equipeNome });
+    return json({ conversation: await conversationRow(db, caller.id, conversation_id) });
+  },
+
+  async set_status({ db, caller, body }) {
+    const parsed = Target.extend({ status: z.enum(CONVERSATION_STATUSES) }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_status" }, 400);
+    const { conversation_id, status } = parsed.data;
+    const { data: current } = await db.from("ariiatalk_conversas").select("id, status").eq("id", conversation_id).maybeSingle();
+    if (!current) return json({ error: "conversation_not_found" }, 404);
+    const { error } = await db.from("ariiatalk_conversas")
+      .update(statusUpdate(status, caller.id, new Date().toISOString())).eq("id", conversation_id);
+    if (error) { logFailure(SCOPE, "status_update_failed", error); return json({ error: "status_update_failed" }, 500); }
+    if (current.status !== status) await logEvent(db, conversation_id, "status", caller.id, { de: current.status, para: status });
+    return json({ conversation: await conversationRow(db, caller.id, conversation_id) });
+  },
+
+  async set_priority({ db, caller, body }) {
+    const parsed = Target.extend({ prioridade: z.enum(CONVERSATION_PRIORITIES) }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_priority" }, 400);
+    const { conversation_id, prioridade } = parsed.data;
+    const { data: current } = await db.from("ariiatalk_conversas").select("id, prioridade").eq("id", conversation_id).maybeSingle();
+    if (!current) return json({ error: "conversation_not_found" }, 404);
+    const { error } = await db.from("ariiatalk_conversas")
+      .update({ prioridade, atualizado_em: new Date().toISOString() }).eq("id", conversation_id);
+    if (error) { logFailure(SCOPE, "priority_update_failed", error); return json({ error: "priority_update_failed" }, 500); }
+    if (current.prioridade !== prioridade) await logEvent(db, conversation_id, "prioridade", caller.id, { de: current.prioridade, para: prioridade });
+    return json({ conversation: await conversationRow(db, caller.id, conversation_id) });
+  },
+
+  // Favourite is personal: it lives on the caller's own read row.
+  async toggle_favorite({ db, caller, body }) {
+    const parsed = Target.extend({ favorita: z.boolean() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { error } = await db.from("ariiatalk_leituras").upsert(
+      { conversa_id: parsed.data.conversation_id, usuario_id: caller.id, favorita: parsed.data.favorita },
+      { onConflict: "conversa_id,usuario_id" },
+    );
+    if (error) return json({ error: error.code === "23503" ? "conversation_not_found" : "favorite_update_failed" }, error.code === "23503" ? 404 : 500);
+    return json({ success: true });
+  },
+
+  async create_tag({ db, caller, body }) {
+    const parsed = z.object({ nome: z.string().trim().min(1).max(40), cor: z.enum(TAG_COLORS).nullish() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_name" }, 400);
+    const { data, error } = await db.from("ariiatalk_etiquetas")
+      .insert({ nome: parsed.data.nome.replace(/\s+/g, " "), cor: parsed.data.cor ?? null, criado_por: caller.id })
+      .select("id, nome, cor").single();
+    if (error) return json({ error: error.code === "23505" ? "tag_exists" : "tag_create_failed" }, error.code === "23505" ? 409 : 500);
+    return json({ tag: data });
+  },
+
+  async delete_tag({ db, body }) {
+    const parsed = z.object({ tag_id: zUuid }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { error } = await db.from("ariiatalk_etiquetas").delete().eq("id", parsed.data.tag_id);
+    if (error) return json({ error: "tag_delete_failed" }, 500);
+    return json({ success: true });
+  },
+
+  async toggle_tag({ db, caller, body }) {
+    const parsed = Target.extend({ tag_id: zUuid, add: z.boolean() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { conversation_id, tag_id, add } = parsed.data;
+    const { error } = add
+      ? await db.from("ariiatalk_conversa_etiquetas").upsert({ conversa_id: conversation_id, etiqueta_id: tag_id, adicionado_por: caller.id }, { onConflict: "conversa_id,etiqueta_id" })
+      : await db.from("ariiatalk_conversa_etiquetas").delete().eq("conversa_id", conversation_id).eq("etiqueta_id", tag_id);
+    if (error) return json({ error: error.code === "23503" ? "tag_not_found" : "tag_link_failed" }, error.code === "23503" ? 404 : 500);
+    return json({ success: true });
+  },
+
+  async create_folder({ db, caller, body }) {
+    const nome = String(body.nome ?? "").trim().replace(/\s+/g, " ");
+    const cor = typeof body.cor === "string" ? body.cor.slice(0, 20) : null;
+    if (nome.length < 1 || nome.length > 60) return json({ error: "invalid_name" }, 400);
+    const { data, error } = await db.from("ariiatalk_pastas").insert({ nome, cor, criado_por: caller.id }).select("id, nome, cor").single();
+    if (error) return json({ error: error.code === "23505" ? "folder_exists" : "folder_create_failed" }, error.code === "23505" ? 409 : 500);
+    return json({ folder: data });
+  },
+
+  async delete_folder({ db, caller, body }) {
+    const parsed = z.object({ folder_id: zUuid }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { data: folder, error: folderError } = await db.from("ariiatalk_pastas").select("criado_por").eq("id", parsed.data.folder_id).eq("criado_por", caller.id).maybeSingle();
+    if (folderError) return json({ error: "folders_query_failed" }, 500);
+    if (!ownsFolder(folder, caller.id)) return json({ error: "folder_not_found" }, 404);
+    const { error } = await db.from("ariiatalk_pastas").delete().eq("id", parsed.data.folder_id).eq("criado_por", caller.id);
+    if (error) return json({ error: "folder_delete_failed" }, 500);
+    return json({ success: true });
+  },
+
+  async toggle_folder({ db, caller, body }) {
+    const parsed = Target.extend({ folder_id: zUuid, add: z.boolean() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { conversation_id, folder_id, add } = parsed.data;
+    const { data: folder, error: folderError } = await db.from("ariiatalk_pastas").select("criado_por").eq("id", folder_id).eq("criado_por", caller.id).maybeSingle();
+    if (folderError) return json({ error: "folders_query_failed" }, 500);
+    if (!ownsFolder(folder, caller.id)) return json({ error: "folder_not_found" }, 404);
+    const { error } = add
+      ? await db.from("ariiatalk_conversa_pastas").upsert({ conversa_id: conversation_id, pasta_id: folder_id, adicionado_por: caller.id }, { onConflict: "conversa_id,pasta_id" })
+      : await db.from("ariiatalk_conversa_pastas").delete().eq("conversa_id", conversation_id).eq("pasta_id", folder_id);
+    if (error) return json({ error: error.code === "23503" ? "conversation_not_found" : "folder_link_failed" }, error.code === "23503" ? 404 : 500);
+    return json({ success: true });
+  },
+
+  async list_notes({ db, body }) {
+    const contactId = Number(body.contact_id);
+    if (!Number.isInteger(contactId) || contactId <= 0) return json({ error: "invalid_contact_id" }, 400);
+    const { data, error } = await db.from("ariiatalk_contato_notas")
+      .select("id, texto, criado_em, usuario_id, usuarios(nome)")
+      .eq("contato_id", contactId).order("criado_em", { ascending: false }).limit(50);
+    if (error) return json({ error: "notes_query_failed" }, 500);
+    return json({ notes: data ?? [] });
+  },
+
+  async add_note({ db, caller, body }) {
+    const contactId = Number(body.contact_id);
+    const texto = String(body.texto ?? "").trim();
+    if (!Number.isInteger(contactId) || contactId <= 0) return json({ error: "invalid_contact_id" }, 400);
+    if (!texto || texto.length > 2000) return json({ error: "invalid_note" }, 400);
+    const { data, error } = await db.from("ariiatalk_contato_notas")
+      .insert({ contato_id: contactId, usuario_id: caller.id, texto })
+      .select("id, texto, criado_em, usuario_id, usuarios(nome)").single();
+    if (error) return json({ error: error.code === "23503" ? "contact_not_found" : "note_save_failed" }, error.code === "23503" ? 404 : 500);
+    return json({ note: data });
+  },
+
+  async delete_note({ db, body }) {
+    const parsed = z.object({ note_id: zUuid }).safeParse(body);
+    if (!parsed.success) return json({ error: "note_not_found" }, 404);
+    const { error } = await db.from("ariiatalk_contato_notas").delete().eq("id", parsed.data.note_id);
+    if (error) return json({ error: "note_delete_failed" }, 500);
+    return json({ success: true });
+  },
+
+  async list_empresas_unidades({ db }) {
+    const [{ data: empresas }, { data: unidades }] = await Promise.all([
+      db.from("empresas").select("id, nome_fantasia, cor").order("nome_fantasia"),
+      db.from("unidades").select("id, nome_unidade, empresa_id").order("nome_unidade").limit(5000),
+    ]);
+    return json({ empresas: empresas ?? [], unidades: unidades ?? [] });
+  },
+
+  async list_contacts({ db }) {
+    const contacts: unknown[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data: page, error } = await db.from("contatos").select(CONTACT_SELECT)
+        .in("tipo", ["responsavel", "pessoa", "contato"])
+        .order("nome", { ascending: true }).order("id").range(offset, offset + 999);
+      if (error) { logFailure(SCOPE, "contact_query_failed", error); return json({ error: "contact_query_failed" }, 500); }
+      contacts.push(...(page ?? []));
+      if (!page || page.length < 1000) break;
+    }
+    return json({ contacts });
+  },
+
+  async link_contact({ db, caller, body }) {
+    const parsed = Target.extend({ contact_id: zId.nullable() }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_contact_id" }, 400);
+    const { conversation_id, contact_id } = parsed.data;
+    const { data: changed, error } = await db.from("ariiatalk_conversas")
+      .update({ contato_id: contact_id }).eq("id", conversation_id).select("id");
+    if (error) return json({ error: error.code === "23503" ? "contact_not_found" : "contact_link_failed" }, error.code === "23503" ? 404 : 500);
+    if (!changed?.length) return json({ error: "conversation_not_found" }, 404);
+    return json({ conversation: await conversationRow(db, caller.id, conversation_id) });
+  },
+
+  async edit_contact({ db, body }) {
+    const parsed = contactEditSchema.safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_contact" }, 400);
+    const input = parsed.data;
+    const { data: existing, error: lookupError } = await db.from("contatos").select("id, telefone").eq("id", input.contact_id).maybeSingle();
+    if (lookupError) return json({ error: "contact_query_failed" }, 500);
+    if (!existing) return json({ error: "contact_not_found" }, 404);
+    if (input.telefone) {
+      const canonical = normalizePhone(input.telefone);
+      const variants = canonical ? phoneVariants(canonical) : [input.telefone];
+      const { data: duplicates, error: duplicateError } = await db.from("contatos").select("id").in("telefone", variants).neq("id", input.contact_id).limit(1);
+      if (duplicateError) return json({ error: "contact_query_failed" }, 500);
+      if (duplicates?.length) return json({ error: "duplicate_phone" }, 409);
+    }
+    // Only identity fields change; company/unit scope, conversation IDs and WhatsApp JIDs stay untouched.
+    const { data: contact, error } = await db.from("contatos")
+      .update(editedContactValues(input, existing.telefone)).eq("id", input.contact_id).select(CONTACT_SELECT).single();
+    if (error) return json({ error: "contact_update_failed" }, 500);
+    return json({ contact });
+  },
+
+  async delete_contact({ db, body }) {
+    const contactId = Number(body.contact_id);
+    if (!Number.isInteger(contactId) || contactId <= 0) return json({ error: "invalid_contact" }, 400);
+    // Conversations and messages are kept as history; the link is cleared by the database.
+    const { error } = await db.from("contatos").delete().eq("id", contactId);
+    if (error) return json({ error: error.code === "23503" ? "contact_in_use" : "contact_delete_failed" }, error.code === "23503" ? 409 : 500);
+    return json({ success: true, contact_id: contactId });
+  },
+
+  async create_contact({ db, body }) {
+    const nome = String(body.nome ?? "").trim().replace(/\s+/g, " ");
+    const telefone = normalizePhone(body.telefone);
+    const empresaId = body.empresa_id ? Number(body.empresa_id) : null;
+    const unidadeId = body.unidade_id ? Number(body.unidade_id) : null;
+    const categoria = String(body.categoria ?? "").trim().slice(0, 40) || null;
+    if (nome.length < 2 || nome.length > 120) return json({ error: "invalid_name" }, 400);
+    if (!telefone) return json({ error: "invalid_phone" }, 400);
+    if ((empresaId !== null && !Number.isInteger(empresaId)) || (unidadeId !== null && !Number.isInteger(unidadeId))) return json({ error: "invalid_reference" }, 400);
+
+    let finalEmpresa = empresaId;
+    if (unidadeId !== null) {
+      const { data: un } = await db.from("unidades").select("id, empresa_id").eq("id", unidadeId).maybeSingle();
+      if (!un) return json({ error: "unidade_not_found" }, 400);
+      if (empresaId !== null && un.empresa_id !== empresaId) return json({ error: "unidade_outside_empresa" }, 400);
+      finalEmpresa = un.empresa_id;
+    }
+    if (finalEmpresa !== null) {
+      const { data: em } = await db.from("empresas").select("id").eq("id", finalEmpresa).maybeSingle();
+      if (!em) return json({ error: "empresa_not_found" }, 400);
+    }
+    const { data: dup } = await db.from("contatos").select(CONTACT_SELECT).in("telefone", phoneVariants(telefone)).limit(1);
+    if (dup?.length) return json({ error: "duplicate_phone", contact: dup[0] }, 409);
+    const { data: created, error } = await db.from("contatos")
+      .insert({ nome, telefone, empresa_id: finalEmpresa, unidade_id: unidadeId, categoria, tipo: "contato" })
+      .select(CONTACT_SELECT).single();
+    if (error) { logFailure(SCOPE, "contact_create_failed", error); return json({ error: "contact_create_failed" }, 500); }
+    return json({ contact: created });
+  },
+
+  // Reuses the existing conversation (and its history) whenever there is one.
+  async start_conversation({ db, body }) {
+    const contactId = Number(body.contact_id);
+    if (!Number.isInteger(contactId) || contactId <= 0) return json({ error: "invalid_contact_id" }, 400);
+    const { data: contact } = await db.from("contatos").select("id, nome, telefone, whatsapp_grupo_jid").eq("id", contactId).maybeSingle();
+    if (!contact) return json({ error: "contact_not_found" }, 404);
+
+    if (contact.whatsapp_grupo_jid) {
+      const { data: groupConv, error } = await db.from("ariiatalk_conversas").select("id, contato_id")
+        .eq("remote_jid", contact.whatsapp_grupo_jid).order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
+      if (error) return json({ error: "conversation_query_failed" }, 500);
+      if (!groupConv?.length) return json({ error: "group_conversation_not_found" }, 404);
+      if (!groupConv[0].contato_id) await db.from("ariiatalk_conversas").update({ contato_id: contactId }).eq("id", groupConv[0].id);
+      return json({ conversation_id: groupConv[0].id, created: false });
+    }
+    const phone = normalizePhone(contact.telefone);
+    if (!phone) return json({ error: "contact_without_valid_phone" }, 400);
+
+    let instanceId = String(body.instancia_id ?? "").trim();
+    if (instanceId && !zUuid.safeParse(instanceId).success) return json({ error: "invalid_instance" }, 400);
+    if (!instanceId) {
+      const { data: linked, error } = await db.from("ariiatalk_conversas").select("id").eq("contato_id", contactId)
+        .order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
+      if (error) return json({ error: "conversation_query_failed" }, 500);
+      if (linked?.length) return json({ conversation_id: linked[0].id, created: false });
+      const { data: inst } = await db.from("ariiatalk_instancias").select("id, status").order("criado_em").limit(20);
+      const chosen = (inst ?? []).find((i) => i.status === "connected") ?? (inst ?? [])[0];
+      if (!chosen) return json({ error: "no_instance" }, 400);
+      instanceId = chosen.id;
+    }
+    const { data: existing } = await db.from("ariiatalk_conversas").select("id, contato_id")
+      .eq("instancia_id", instanceId).in("remote_jid", phoneVariants(phone).map((p) => `${p}@s.whatsapp.net`)).limit(1);
+    if (existing?.length) {
+      if (!existing[0].contato_id) await db.from("ariiatalk_conversas").update({ contato_id: contactId }).eq("id", existing[0].id);
+      return json({ conversation_id: existing[0].id, created: false });
+    }
+    const { data: created, error } = await db.from("ariiatalk_conversas")
+      .insert({ instancia_id: instanceId, remote_jid: `${phone}@s.whatsapp.net`, contato_id: contactId, nome_contato: contact.nome })
+      .select("id").single();
+    if (error) { logFailure(SCOPE, "conversation_create_failed", error); return json({ error: "conversation_create_failed" }, 500); }
+    return json({ conversation_id: created.id, created: true });
+  },
+
+  // Lazy, cached for 24h; the Evolution key never leaves the server.
+  async get_profile_picture({ db, body }) {
+    const conversationId = body.conversation_id;
+    const contactId = body.contact_id;
+    if (conversationId !== undefined && !zUuid.safeParse(conversationId).success) return json({ error: "invalid_conversation_id" }, 400);
+    if (!conversationId && !zId.safeParse(contactId).success) return json({ error: "invalid_contact_id" }, 400);
+    const conversationResult = conversationId ? await db.from("ariiatalk_conversas")
+      .select("id, contato_id, remote_jid, instancia_id, foto_url, foto_consultada_em").eq("id", conversationId).maybeSingle() : null;
+    if (conversationResult?.error) return json({ error: "photo_query_failed" }, 500);
+    const conversation = conversationResult?.data;
+    if (conversationId && !conversation) return json({ error: "conversation_not_found" }, 404);
+    const resolvedContactId = conversation ? conversation.contato_id : contactId;
+    const contactResult = resolvedContactId ? await db.from("contatos")
+      .select("id, telefone, foto_whatsapp_url, foto_whatsapp_consultada_em").eq("id", resolvedContactId).maybeSingle() : null;
+    if (contactResult?.error) return json({ error: "photo_query_failed" }, 500);
+    const contact = contactResult?.data;
+    if (!conversation && !contact) return json({ error: "contact_not_found" }, 404);
+
+    if (conversation && isPhotoFresh(conversation.foto_consultada_em)) return json({ photo_url: profilePictureUrl(conversation.foto_url) });
+    if (contact && isPhotoFresh(contact.foto_whatsapp_consultada_em)) return json({ photo_url: profilePictureUrl(contact.foto_whatsapp_url) });
+    const number = whatsappNumber(conversation?.remote_jid ?? contact?.telefone);
+    if (!number) return json({ photo_url: null });
+
+    let instanceId = conversation?.instancia_id;
+    if (!instanceId && contact) {
+      const { data: linked } = await db.from("ariiatalk_conversas").select("instancia_id").eq("contato_id", contact.id)
+        .order("ultima_mensagem_em", { ascending: false, nullsFirst: false }).limit(1);
+      instanceId = linked?.[0]?.instancia_id;
+    }
+    const instanceQuery = db.from("ariiatalk_instancias").select("id, evolution_instance_name, status");
+    const { data: instances, error: instanceError } = instanceId
+      ? await instanceQuery.eq("id", instanceId).limit(1)
+      : await instanceQuery.eq("status", "connected").order("criado_em").limit(1);
+    const instance = instances?.[0];
+    if (instanceError || !instance || instance.status !== "connected") return json({ error: "photo_instance_unavailable" }, 503);
+    const evo = evolutionConfig();
+    if (!evo) return json({ error: "evolution_secrets_not_configured" }, 503);
+
+    let photoUrl: string | null;
+    try {
+      const result = await fetch(`${evo.apiUrl}/chat/fetchProfilePictureUrl/${encodeURIComponent(instance.evolution_instance_name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: evo.apiKey },
+        body: JSON.stringify({ number }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!result.ok) return json({ error: "profile_picture_fetch_failed" }, 502);
+      photoUrl = profilePictureUrl((await result.json())?.profilePictureUrl);
+    } catch {
+      return json({ error: "profile_picture_fetch_failed" }, 502);
+    }
+    // No-photo results are cached too; failures never erase a photo.
+    const checkedAt = new Date().toISOString();
+    const writes = [];
+    if (contact) writes.push(db.from("contatos").update({ foto_whatsapp_url: photoUrl, foto_whatsapp_consultada_em: checkedAt }).eq("id", contact.id));
+    writes.push(db.from("ariiatalk_conversas").update({ foto_url: photoUrl, foto_consultada_em: checkedAt })
+      .eq("instancia_id", instance.id).eq("remote_jid", number.includes("@") ? number : `${number}@s.whatsapp.net`));
+    await Promise.all(writes);
+    return json({ photo_url: photoUrl });
+  },
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  let caller: Caller;
+  try {
+    caller = await requireAriiaTalkAccess(req);
   } catch (error) {
-    return authErrorResponse(error, corsHeaders);
+    return authErrorResponse(error, cors);
+  }
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "invalid_request" }, 400);
+  const handler = handlers[String((body as Record<string, unknown>).action ?? "")];
+  if (!handler || !Object.hasOwn(handlers, String((body as Record<string, unknown>).action))) return json({ error: "unknown_action" }, 400);
+  try {
+    return await handler({ db: serviceClient(), caller, body: body as Record<string, unknown> });
+  } catch (error) {
+    logFailure(SCOPE, "unhandled", error as { message?: string; code?: string });
+    return json({ error: "internal_error" }, 500);
   }
 });
-

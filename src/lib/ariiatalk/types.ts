@@ -1,0 +1,84 @@
+import type { ContactRecord } from "@/lib/ariiatalkContacts";
+
+export type ConversationStatus = "aberta" | "em_atendimento" | "pendente" | "resolvida";
+export type ConversationPriority = "baixa" | "normal" | "alta" | "urgente";
+export type QueueKey = "todas" | "minhas" | "nao_atribuidas" | "nao_lidas" | "em_atendimento" | "pendentes" | "resolvidas" | "favoritas";
+
+export type EmpresaRef = { nome_fantasia: string; cor?: string | null };
+export type TalkContact = ContactRecord & {
+  empresas?: EmpresaRef | EmpresaRef[] | null;
+  unidades?: { nome_unidade: string } | { nome_unidade: string }[] | null;
+};
+
+export type Conversation = {
+  id: string;
+  instancia_id: string;
+  instancia_nome: string | null;
+  remote_jid: string;
+  is_grupo: boolean;
+  contato_id: number | null;
+  nome_contato: string | null;
+  foto_url: string | null;
+  status: ConversationStatus;
+  prioridade: ConversationPriority;
+  responsavel_id: number | null;
+  responsavel_nome: string | null;
+  equipe_id: number | null;
+  equipe_nome: string | null;
+  ultima_mensagem: string | null;
+  ultima_mensagem_em: string | null;
+  ordem: string;
+  criado_em: string;
+  favorita: boolean;
+  nao_lidas: number;
+  contato: TalkContact | null;
+  pasta_ids: string[];
+  etiqueta_ids: string[];
+};
+
+export type Cursor = { em: string; id: string } | null;
+export type MessageAnnotation = { mensagem_id?: string; usuario_id: number; sinalizada: boolean; nota: string; marcacao: string; usuarios?: { nome: string } | null };
+export type Message = {
+  id: string;
+  conversa_id: string;
+  evolution_message_id: string | null;
+  direcao: "entrada" | "saida" | "interna";
+  tipo: string;
+  conteudo: string | null;
+  anexo_tipo: string | null;
+  anexo_nome: string | null;
+  status: string;
+  tentativas: number;
+  erro_codigo: string | null;
+  enviado_por: number | null;
+  autor_nome: string | null;
+  remetente_nome: string | null;
+  remetente_jid: string | null;
+  resposta_mensagem_id: string | null;
+  resposta_snapshot: { id?: string; autor_nome?: string; conteudo?: string } | null;
+  editada_em: string | null;
+  enviada_em: string | null;
+  criado_em: string;
+  anotacoes?: MessageAnnotation[];
+};
+export type TalkEvent = { id: number; tipo: string; dados: Record<string, unknown>; criado_em: string; usuario_id: number | null; usuarios?: { nome: string } | null };
+
+export type Staff = { id: number; nome: string };
+export type Team = { id: number; nome: string };
+export type Instance = { id: string; nome: string; telefone: string | null; status: string; equipe_id?: number | null; evolution_instance_name?: string };
+export type Tag = { id: string; nome: string; cor: string | null };
+export type Folder = { id: string; nome: string; cor: string | null };
+export type Counters = Partial<Record<QueueKey, number>> & {
+  equipes?: Record<string, number>; instancias?: Record<string, number>; pastas?: Record<string, number>;
+};
+export type Bootstrap = { staff: Staff[]; equipes: Team[]; instancias: Instance[]; etiquetas: Tag[]; pastas: Folder[]; contadores: Counters };
+
+export type ListFilters = {
+  fila: QueueKey;
+  equipe_id: number | null;
+  pasta_id: string | null;
+  instancia_id: string | null;
+  etiqueta_id: string | null;
+  prioridade: ConversationPriority | null;
+  busca: string;
+};

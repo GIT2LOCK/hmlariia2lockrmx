@@ -1,0 +1,104 @@
+import type { ConversationPriority, ConversationStatus, ListFilters, QueueKey, TalkEvent } from "./types";
+
+export const QUEUE_LABELS: Record<QueueKey, string> = {
+  todas: "Todas",
+  minhas: "Minhas",
+  nao_atribuidas: "Não atribuídas",
+  nao_lidas: "Não lidas",
+  em_atendimento: "Em atendimento",
+  pendentes: "Pendentes",
+  resolvidas: "Resolvidas",
+  favoritas: "Favoritas",
+};
+export const QUEUE_ORDER = Object.keys(QUEUE_LABELS) as QueueKey[];
+
+export const STATUS_LABELS: Record<ConversationStatus, string> = {
+  aberta: "Aberta", em_atendimento: "Em atendimento", pendente: "Pendente", resolvida: "Resolvida",
+};
+export const STATUS_ORDER = Object.keys(STATUS_LABELS) as ConversationStatus[];
+
+export const PRIORITY_LABELS: Record<ConversationPriority, string> = {
+  baixa: "Baixa", normal: "Normal", alta: "Alta", urgente: "Urgente",
+};
+export const PRIORITY_ORDER = Object.keys(PRIORITY_LABELS) as ConversationPriority[];
+
+export const EMPTY_LIST_FILTERS: ListFilters = {
+  fila: "todas", equipe_id: null, pasta_id: null, instancia_id: null, etiqueta_id: null, prioridade: null, busca: "",
+};
+
+/** URL -> filters. Unknown values fall back to the default queue instead of an empty list. */
+export function filtersFromParams(params: URLSearchParams): ListFilters {
+  const fila = params.get("fila") as QueueKey | null;
+  const prioridade = params.get("prioridade") as ConversationPriority | null;
+  const equipe = Number(params.get("equipe"));
+  return {
+    fila: fila && fila in QUEUE_LABELS ? fila : "todas",
+    equipe_id: Number.isInteger(equipe) && equipe > 0 ? equipe : null,
+    pasta_id: params.get("pasta") || null,
+    instancia_id: params.get("instancia") || null,
+    etiqueta_id: params.get("etiqueta") || null,
+    prioridade: prioridade && prioridade in PRIORITY_LABELS ? prioridade : null,
+    busca: params.get("q") ?? "",
+  };
+}
+
+/** What goes to the server: a search looks through every conversation, resolved ones included. */
+export function listRequest(filters: ListFilters) {
+  const busca = filters.busca.trim();
+  return {
+    fila: busca.length >= 2 ? "tudo" : filters.fila,
+    equipe_id: filters.equipe_id,
+    pasta_id: filters.pasta_id,
+    instancia_id: filters.instancia_id,
+    etiqueta_id: filters.etiqueta_id,
+    prioridade: filters.prioridade,
+    busca: busca.length >= 2 ? busca : null,
+  };
+}
+
+const name = (v: unknown) => (typeof v === "string" && v ? v : null);
+
+/** One readable line for a history event (assignee, team, status, priority). */
+export function eventText(event: TalkEvent): string {
+  const who = event.usuarios?.nome ?? "Sistema";
+  const d = event.dados ?? {};
+  switch (event.tipo) {
+    case "responsavel":
+      if (d.para == null) return `${who} removeu o responsável`;
+      return d.para === event.usuario_id ? `${who} assumiu a conversa` : `${who} atribuiu a conversa a ${name(d.para_nome) ?? "outro atendente"}`;
+    case "equipe":
+      return d.para == null ? `${who} removeu a equipe` : `${who} moveu para a equipe ${name(d.para_nome) ?? ""}`.trim();
+    case "status":
+      return `${who} mudou o status para ${STATUS_LABELS[d.para as ConversationStatus] ?? String(d.para ?? "")}`;
+    case "prioridade":
+      return `${who} mudou a prioridade para ${PRIORITY_LABELS[d.para as ConversationPriority] ?? String(d.para ?? "")}`;
+    case "reabertura":
+      return "Conversa reaberta por nova mensagem do contato";
+    default:
+      return `${who} atualizou a conversa`;
+  }
+}
+
+export function phoneLabel(jid: string | null | undefined) {
+  const d = String(jid ?? "").replace(/@.*/, "").replace(/\D/g, "");
+  if (d.length === 13) return `+${d.slice(0, 2)} (${d.slice(2, 4)}) ${d.slice(4, 9)}-${d.slice(9)}`;
+  if (d.length === 12) return `+${d.slice(0, 2)} (${d.slice(2, 4)}) ${d.slice(4, 8)}-${d.slice(8)}`;
+  return d || String(jid ?? "");
+}
+
+export function conversationName(c: { nome_contato: string | null; remote_jid: string; contato?: { nome: string } | null }) {
+  return c.contato?.nome || c.nome_contato || phoneLabel(c.remote_jid);
+}
+
+export function shortTime(iso: string | null | undefined, now = new Date()) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+export function one<T>(v: T | T[] | null | undefined): T | null {
+  return Array.isArray(v) ? v[0] ?? null : v ?? null;
+}

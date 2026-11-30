@@ -22,6 +22,3 @@ export function filterContacts<T extends ContactRecord>(contacts: T[], filters: 
       || (!!digits && !/[a-z]/i.test(term) && (c.telefone ?? "").replace(/\D/g, "").includes(digits));
   });
 }
-export function isListedConversation(status: string, statusFilter = "") {
-  return status === (statusFilter || "open");
-}

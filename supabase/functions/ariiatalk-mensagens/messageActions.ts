@@ -14,7 +14,7 @@ export async function annotateMessage(db: ReturnType<typeof serviceClient>, body
   const { data: message, error } = await db.from("ariiatalk_mensagens").select("id").eq("id", mensagem_id).eq("conversa_id", conversa_id).maybeSingle();
   if (error) throw error;
   if (!message) return { status: 404, data: { error: "message_not_found" } };
-  const { data, error: saveError } = await db.from("ariiatalk_mensagem_anotacoes").upsert({ mensagem_id, usuario_id: userId, ...values }, { onConflict: "mensagem_id,usuario_id" }).select("*").single();
+  const { data, error: saveError } = await db.from("ariiatalk_mensagem_anotacoes").upsert({ mensagem_id, usuario_id: userId, ...values }, { onConflict: "mensagem_id,usuario_id" }).select("mensagem_id, usuario_id, sinalizada, nota, marcacao").single();
   if (saveError) throw saveError;
   return { status: 200, data: { success: true, annotation: data } };
 }
@@ -23,7 +23,7 @@ export async function editMessage(db: ReturnType<typeof serviceClient>, body: un
   const parsed = Edit.safeParse(body);
   if (!parsed.success) return { status: 400, data: { error: "invalid_message_edit" } };
   const { conversa_id, mensagem_id, texto } = parsed.data;
-  const { data: message, error } = await db.from("ariiatalk_mensagens").select("*").eq("id", mensagem_id).eq("conversa_id", conversa_id).maybeSingle();
+  const { data: message, error } = await db.from("ariiatalk_mensagens").select("id, conversa_id, evolution_message_id, direcao, tipo, conteudo, enviado_por, status, assinatura").eq("id", mensagem_id).eq("conversa_id", conversa_id).maybeSingle();
   if (error) throw error;
   if (!message) return { status: 404, data: { error: "message_not_found" } };
   if (!canEditMessage(message, userId)) return { status: 403, data: { error: "message_not_editable" } };

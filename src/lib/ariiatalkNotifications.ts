@@ -4,8 +4,10 @@ export type NotifiableConversation = {
   ultima_mensagem: string | null;
   ultima_mensagem_em: string | null;
   nao_lidas: number;
-  status: "open" | "closed";
+  status: string;
   responsavel_id: number | null;
+  /** Sort key of the list (last message time); lets a paginated list tell new rows from shifted ones. */
+  ordem?: string | null;
 };
 
 export type AriiaNotification = { kind: "message" | "assigned" | "opened"; conversationId: string; title: string; description: string };
@@ -16,11 +18,20 @@ const name = (c: NotifiableConversation) => c.nome_contato || "Contato";
 export function detectNotifications(prev: NotifiableConversation[] | null, next: NotifiableConversation[], userId: number | null | undefined, ignoreAssignIds: Set<string> = new Set()): AriiaNotification[] {
   if (!prev) return [];
   const before = new Map(prev.map(c => [c.id, c]));
+  // A row that only moved up because another left the page is older than everything seen before.
+  const oldest = prev.reduce<string | null>((min, c) => (c.ordem && (!min || c.ordem < min) ? c.ordem : min), null);
   const out: AriiaNotification[] = [];
   for (const c of next) {
     const old = before.get(c.id);
-    if (!old || (old.status === "closed" && c.status === "open")) {
-      out.push({ kind: "opened", conversationId: c.id, title: "Conversa aberta", description: name(c) });
+    if (!old) {
+      if (oldest && c.ordem && c.ordem <= oldest) continue;
+      out.push(c.nao_lidas > 0 && c.ordem
+        ? { kind: "message", conversationId: c.id, title: `Nova mensagem de ${name(c)}`, description: (c.ultima_mensagem || "").slice(0, 120) }
+        : { kind: "opened", conversationId: c.id, title: "Conversa aberta", description: name(c) });
+      continue;
+    }
+    if (old.status === "resolvida" && c.status !== "resolvida") {
+      out.push({ kind: "opened", conversationId: c.id, title: "Conversa reaberta", description: name(c) });
       continue;
     }
     if (userId && c.responsavel_id === userId && old.responsavel_id !== userId && !ignoreAssignIds.has(c.id)) {

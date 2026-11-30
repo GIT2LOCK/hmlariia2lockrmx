@@ -1,7 +1,7 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { canEditMessage, buildQuoted } from "../_shared/ariiatalkMessageActions.ts";
 import { annotateMessage } from "./messageActions.ts";
-const message = { id: "m", conversa_id: "c", evolution_message_id: "e", direcao: "saida", tipo: "text", conteudo: "Olá", enviado_por: 9, status: "enviada" };
+const message = { id: "m", conversa_id: "c", evolution_message_id: "e", direcao: "saida", tipo: "texto", conteudo: "Olá", enviado_por: 9, status: "enviada" };
 Deno.test("editar somente mensagem própria enviada", () => {
   assertEquals(canEditMessage(message, 9), true);
   assertEquals(canEditMessage(message, 10), false);

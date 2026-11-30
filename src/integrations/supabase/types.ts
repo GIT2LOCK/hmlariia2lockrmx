@@ -3851,6 +3851,23 @@ export type Database = {
         }[]
       }
       fn_ariiatalk_contadores: { Args: { _usuario_id: number }; Returns: Json }
+      fn_ariiatalk_listar: {
+        Args: {
+          _busca?: string
+          _conversa_id?: string
+          _cursor_em?: string
+          _cursor_id?: string
+          _equipe_id?: number
+          _etiqueta_id?: string
+          _fila?: string
+          _instancia_id?: string
+          _limite?: number
+          _pasta_id?: string
+          _prioridade?: string
+          _usuario_id: number
+        }
+        Returns: Json
+      }
       fn_ariiatalk_nao_lidas: {
         Args: { _conversa_ids: string[]; _usuario_id: number }
         Returns: {

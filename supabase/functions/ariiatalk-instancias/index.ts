@@ -1,4 +1,4 @@
-﻿import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { serviceClient } from "../_shared/grafana.ts";
 import { requireAriiaTalkAccess, authErrorResponse } from "../_shared/authz.ts";
 
@@ -33,37 +33,6 @@ serve(async (req) => {
     const caller = await requireAriiaTalkAccess(req);
     const db = serviceClient();
 
-    const { data: user, error: userError } = await db
-      .from("usuarios")
-      .select("id, ativo")
-      .eq("id", caller.id)
-      .maybeSingle();
-
-    if (userError || !user || user.ativo !== true) {
-      return response({ error: "user_inactive_or_not_found" }, 403);
-    }
-
-    const { data: allowedTabs, error: tabsError } = await db.rpc(
-      "fn_user_allowed_tabs",
-      { _usuario_id: caller.id },
-    );
-
-    if (tabsError) {
-      console.error("AriiaTalk permission check failed:", tabsError);
-      return response({ error: "permission_check_failed" }, 500);
-    }
-
-    const isAdmin = ["ADMIN", "SUPERADMIN"].includes(
-      String(caller.permissao ?? "").toUpperCase(),
-    );
-
-    if (
-      !isAdmin &&
-      true /* sem exceção por aba: só ADMIN/SUPERADMIN */
-    ) {
-      return response({ error: "forbidden" }, 403);
-    }
-
     const apiUrl = Deno.env.get("EVOLUTION_API_URL")?.replace(/\/+$/, "");
     const apiKey = Deno.env.get("EVOLUTION_API_KEY");
 
@@ -91,7 +60,7 @@ serve(async (req) => {
       }
 
       if (!result.ok) {
-        console.error("Evolution API error:", result.status, data);
+        console.error("[ariiatalk-instancias] evolution_api_error", result.status);
         throw new Error(`evolution_api_error_${result.status}`);
       }
 
@@ -101,7 +70,7 @@ serve(async (req) => {
     if (req.method === "GET") {
       const { data, error } = await db
         .from("ariiatalk_instancias")
-        .select("id, nome, evolution_instance_name, telefone, status, criado_em, atualizado_em")
+        .select("id, nome, evolution_instance_name, telefone, status, equipe_id, criado_em, atualizado_em")
         .order("criado_em", { ascending: false });
 
       if (error) {
@@ -233,7 +202,7 @@ serve(async (req) => {
         .update({ status: "connecting" })
         .eq("id", id);
 
-      return response({ qrcode: qr, result });
+      return response({ qrcode: qr });
     }
 
     if (action === "status") {
@@ -257,10 +226,10 @@ serve(async (req) => {
 
       await db
         .from("ariiatalk_instancias")
-        .update({ status })
+        .update({ status, ultima_sincronizacao_em: new Date().toISOString() })
         .eq("id", id);
 
-      return response({ status, details: result });
+      return response({ status });
     }
 
     if (action === "delete") {
