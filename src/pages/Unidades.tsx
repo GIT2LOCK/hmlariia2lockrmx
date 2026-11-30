@@ -21,6 +21,7 @@ import { LinkFormData, emptyLinkData, emptyChamadoData, generateLinkHostname, CO
 import { AbrirChamadoModal } from "@/components/AbrirChamadoModal";
 import { HistoricoChamadosModal } from "@/components/HistoricoChamadosModal";
 import { ClearableSelect } from "@/components/ClearableSelect";
+import { MultiSelectFilter } from "@/components/MultiSelectFilter";
 import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatCnpjMask, removeMask } from "@/lib/validators";
@@ -76,7 +77,7 @@ const Unidades = () => {
   const [form, setForm] = useState(emptyForm);
 
   // Filters
-  const [filterEmpresa, setFilterEmpresa] = useState("todos");
+  const [filterEmpresas, setFilterEmpresas] = useState<string[]>([]);
   const [filterCidade, setFilterCidade] = useState("todos");
   const [filterOperadoras, setFilterOperadoras] = useState<string[]>([]);
   const [filterConfigRede, setFilterConfigRede] = useState<string[]>([]);
@@ -163,9 +164,7 @@ const Unidades = () => {
 
   // Derived filter options
   const empresaOptions = useMemo(() => {
-    const opts = [{ value: "todos", label: "Todas as empresas" }];
-    empresas.forEach(e => opts.push({ value: String(e.id), label: e.nome_fantasia }));
-    return opts;
+    return empresas.map(e => ({ value: String(e.id), label: e.nome_fantasia }));
   }, [empresas]);
 
   const cidadeOptions = useMemo(() => {
@@ -202,7 +201,7 @@ const Unidades = () => {
   };
 
   const filtered = useMemo(() => unidades.filter((u) => {
-    if (filterEmpresa !== "todos" && String(u.empresa_id) !== filterEmpresa) return false;
+    if (filterEmpresas.length > 0 && !filterEmpresas.includes(String(u.empresa_id))) return false;
     if (filterCidade !== "todos" && u.cidade !== filterCidade) return false;
     const uLinks = linksByUnidade.get(u.id) || [];
 
@@ -249,7 +248,7 @@ const Unidades = () => {
     }
 
     return true;
-  }), [unidades, search, filterEmpresa, filterCidade, filterOperadoras, filterConfigRede, filterTipoLink, filterSmartSigma, linksByUnidade]);
+  }), [unidades, search, filterEmpresas, filterCidade, filterOperadoras, filterConfigRede, filterTipoLink, filterSmartSigma, linksByUnidade]);
 
   // Bulk selection helpers
   const allFilteredSelected = filtered.length > 0 && filtered.every(u => selectedIds.has(u.id));
@@ -519,7 +518,7 @@ const Unidades = () => {
               <Search className="h-4 w-4 text-muted-foreground" />
               <Input placeholder="Buscar unidade..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
             </div>
-            <ClearableSelect value={filterEmpresa} onValueChange={setFilterEmpresa} options={empresaOptions} placeholder="Empresa" className="w-56" />
+            <MultiSelectFilter values={filterEmpresas} onChange={setFilterEmpresas} options={empresaOptions} placeholder="Empresa" allLabel="Todas as empresas" className="w-56" />
             <ClearableSelect value={filterCidade} onValueChange={setFilterCidade} options={cidadeOptions} placeholder="Cidade" className="w-48" />
             <Button
               variant={showAdvancedFilters ? "secondary" : "outline"}
