@@ -49,6 +49,8 @@ const MESSAGES: Record<string, string> = {
   contact_without_valid_phone: "Este contato não tem um telefone válido.",
   group_conversation_not_found: "Este grupo ainda não tem conversa registrada.",
   contact_in_use: "Este contato está em uso em outro cadastro e não pode ser excluído.",
+  invalid_period: "Escolha um período válido, de até um ano.",
+  indicators_failed: "Não foi possível calcular os indicadores agora.",
   ticket_not_found: "Este chamado não existe mais.",
   ticket_link_failed: "Não foi possível vincular o chamado. Tente de novo.",
   ticket_unlink_failed: "Não foi possível desvincular o chamado. Tente de novo.",

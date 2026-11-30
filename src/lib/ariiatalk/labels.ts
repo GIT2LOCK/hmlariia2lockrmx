@@ -1,4 +1,5 @@
-import type { ConversationPriority, ConversationStatus, ListFilters, QueueKey, TalkEvent } from "./types";
+import type { ConversationPriority, ConversationStatus, IndicatorFilters, ListFilters, QueueKey, TalkEvent } from "./types";
+import { PERIOD_LABELS, type PeriodKey } from "../../../supabase/functions/_shared/ariiatalkIndicators";
 
 export const QUEUE_LABELS: Record<QueueKey, string> = {
   todas: "Todas",
@@ -112,4 +113,27 @@ export function one<T>(v: T | T[] | null | undefined): T | null {
 export function eventTicketId(event: TalkEvent): number | null {
   const id = event.dados?.ticket_id;
   return event.tipo === "chamado" && event.dados?.acao !== "desvinculado" && typeof id === "number" && id > 0 ? id : null;
+}
+
+/** URL names of the Indicadores filters (prefixed so they never mix with the conversation list filters). */
+export const INDICATOR_PARAMS: Record<keyof IndicatorFilters, string> = {
+  periodo: "periodo", de: "de", ate: "ate", equipe_id: "i_equipe", responsavel_id: "i_tecnico",
+  instancia_id: "i_numero", status: "i_status", prioridade: "i_prioridade",
+};
+
+/** URL -> indicator filters. Anything unknown falls back to the last 7 days without filters. */
+export function indicatorFiltersFromParams(params: URLSearchParams): IndicatorFilters {
+  const id = (key: string) => { const n = Number(params.get(key)); return Number.isInteger(n) && n > 0 ? n : null; };
+  const day = (key: string) => { const v = params.get(key) ?? ""; return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+  const periodo = params.get(INDICATOR_PARAMS.periodo) as PeriodKey | null;
+  const status = params.get(INDICATOR_PARAMS.status) as ConversationStatus | null;
+  const prioridade = params.get(INDICATOR_PARAMS.prioridade) as ConversationPriority | null;
+  return {
+    periodo: periodo && periodo in PERIOD_LABELS ? periodo : "7d",
+    de: day(INDICATOR_PARAMS.de), ate: day(INDICATOR_PARAMS.ate),
+    equipe_id: id(INDICATOR_PARAMS.equipe_id), responsavel_id: id(INDICATOR_PARAMS.responsavel_id),
+    instancia_id: params.get(INDICATOR_PARAMS.instancia_id) || null,
+    status: status && status in STATUS_LABELS ? status : null,
+    prioridade: prioridade && prioridade in PRIORITY_LABELS ? prioridade : null,
+  };
 }

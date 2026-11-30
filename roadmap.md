@@ -99,6 +99,8 @@
 - [x] Etapa 6: otimização — a lista deixa de ser recarregada inteira a cada novidade (um pedido pequeno só com as conversas que mudaram, ao vivo ou na verificação de 20 s), avisos repetidos da própria ação não geram pedido, voltar para a aba não recarrega nada, fotos já consultadas em 24 h não são pedidas de novo, contatos e cadastros ficam guardados por 30 min, registros do servidor só com falhas, sem texto de conversa e sem repetição em massa; 4 funções implantadas.
 - [x] Etapa 6: 17 testes novos das regras e conferência na tela com dados simulados (5 verificações, contando os pedidos de cada ação).
 - [ ] Etapa 6: medir o consumo com uso real; depende de conta real de Administrador e de um número de WhatsApp conectado.
-- [ ] Etapa 7: design e indicadores.
+- [x] Etapa 7: área Indicadores (conversas no período, novas, resoluções, primeira resposta, tempo até resolver, mensagens, chamados pelas conversas, em aberto e sem responsável agora; por dia, status, prioridade, técnico, equipe e número; filtros por período, equipe, técnico, número, status e prioridade) e painel de detalhes ao lado do chat em telas de notebook; função implantada.
+- [x] Etapa 7: cálculo conferido num banco de teste com conversas de exemplo, 8 testes novos das regras e conferência na tela com dados simulados (5 verificações, temas claro e escuro).
+- [ ] Etapa 7: conferir os indicadores com conversas reais; depende de conta real de Administrador e de um número de WhatsApp conectado.
 - [ ] Etapa 8: testes.
 - [ ] Depois: nova forma de anexos, a definir com o usuário.

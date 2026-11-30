@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LoaderCircle, MessageCircle, Smartphone, Users, Wifi, WifiOff } from "lucide-react";
+import { BarChart3, LoaderCircle, MessageCircle, Smartphone, Users, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { useUser } from "@/contexts/UserContext";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import ChatPanel from "@/components/ariiatalk/ChatPanel";
 import DetailsPanel from "@/components/ariiatalk/DetailsPanel";
 import ContactsView from "@/components/ariiatalk/ContactsView";
 import InstancesView from "@/components/ariiatalk/InstancesView";
+import IndicatorsView from "@/components/ariiatalk/IndicatorsView";
 import NewContactDialog from "@/components/ariiatalk/NewContactDialog";
 import EditContactDialog from "@/components/ariiatalk/EditContactDialog";
 import DeleteContactDialog from "@/components/ariiatalk/DeleteContactDialog";
@@ -24,11 +25,11 @@ import {
 } from "@/hooks/useAriiaTalk";
 import { activitySignature } from "../../supabase/functions/_shared/ariiatalkSync";
 import { TalkError, talk, talkErrorMessage } from "@/lib/ariiatalk/api";
-import { conversationName, filtersFromParams, listRequest } from "@/lib/ariiatalk/labels";
+import { INDICATOR_PARAMS, conversationName, filtersFromParams, indicatorFiltersFromParams, listRequest } from "@/lib/ariiatalk/labels";
 import { detectNotifications, playNotificationSound, type NotifiableConversation } from "@/lib/ariiatalkNotifications";
-import type { Bootstrap, Conversation, ConversationPriority, ConversationStatus, Folder, LinkedTicket, ListFilters, Message, Tag, TalkContact } from "@/lib/ariiatalk/types";
+import type { Bootstrap, Conversation, ConversationPriority, ConversationStatus, Folder, IndicatorFilters, LinkedTicket, ListFilters, Message, Tag, TalkContact } from "@/lib/ariiatalk/types";
 
-type View = "conversas" | "contatos" | "numeros";
+type View = "conversas" | "contatos" | "numeros" | "indicadores";
 type EmpresaOpt = { id: number; nome_fantasia: string; cor: string | null };
 type UnidadeOpt = { id: number; nome_unidade: string; empresa_id: number | null };
 
@@ -36,6 +37,7 @@ const VIEWS: Array<{ id: View; label: string; icon: typeof MessageCircle }> = [
   { id: "conversas", label: "Conversas", icon: MessageCircle },
   { id: "contatos", label: "Contatos", icon: Users },
   { id: "numeros", label: "Números", icon: Smartphone },
+  { id: "indicadores", label: "Indicadores", icon: BarChart3 },
 ];
 
 export default function AriiaTalk() {
@@ -57,6 +59,13 @@ export default function AriiaTalk() {
       return next;
     }, { replace });
   }, [setParams]);
+
+  const indicatorKey = Object.values(INDICATOR_PARAMS).map((k) => params.get(k) ?? "").join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const indicatorFilters = useMemo(() => indicatorFiltersFromParams(params), [indicatorKey]);
+  const setIndicatorFilter = useCallback((patch: Partial<IndicatorFilters>) => {
+    setParam(Object.fromEntries(Object.entries(patch).map(([key, value]) => [INDICATOR_PARAMS[key as keyof IndicatorFilters], value === null || value === "7d" ? null : String(value)])), true);
+  }, [setParam]);
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -394,13 +403,17 @@ export default function AriiaTalk() {
 
       {view === "numeros" && <InstancesView userId={userId} teams={boot.equipes} onChanged={() => { if (userId) void qc.invalidateQueries({ queryKey: talkKeys.bootstrap(userId) }); }} />}
 
+      {view === "indicadores" && <IndicatorsView userId={userId} boot={boot} filters={indicatorFilters} onFilter={setIndicatorFilter} />}
+
       {view === "conversas" && (
         <div className="flex min-h-0 flex-1">
-          <div className="hidden w-56 shrink-0 border-r lg:block">
+          {/* With the details open on a medium screen, the queue column gives its room to the chat. */}
+          <div className={cn("hidden w-56 shrink-0 border-r", detailsOpen && selectedId ? "2xl:block" : "lg:block")}>
             <QueueSidebar filters={filters} counters={counters.data} teams={boot.equipes} folders={boot.pastas} instances={boot.instancias} onSelect={selectQueue} onCreateFolder={createFolder} onDeleteFolder={setDeletingFolder} />
           </div>
           <div className={cn("w-full shrink-0 border-r md:w-80", selectedId && "hidden md:block")}>
             <ConversationList
+              queueColumnHidden={detailsOpen && !!selectedId}
               filters={filters}
               counters={counters.data}
               teams={boot.equipes}
@@ -468,7 +481,7 @@ export default function AriiaTalk() {
                   onJump={(id) => void jump(id)}
                 />
                 {detailsOpen && (
-                  <div className="absolute inset-y-0 right-0 z-20 w-full max-w-sm border-l shadow-lg 2xl:static 2xl:w-80 2xl:shrink-0 2xl:shadow-none">
+                  <div className="absolute inset-y-0 right-0 z-20 w-full max-w-sm border-l shadow-lg xl:static xl:w-80 xl:shrink-0 xl:shadow-none">
                     <DetailsPanel
                       conversation={selected}
                       messages={history.messages}

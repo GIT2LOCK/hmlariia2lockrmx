@@ -9,6 +9,8 @@ import { PRIORITY_LABELS, PRIORITY_ORDER, QUEUE_LABELS, QUEUE_ORDER, STATUS_LABE
 import type { Conversation, ConversationPriority, Counters, Folder, Instance, ListFilters, Tag, Team } from "@/lib/ariiatalk/types";
 
 type Props = {
+  /** True while the queue column is hidden on a medium screen: the queue selector here takes its place. */
+  queueColumnHidden?: boolean;
   filters: ListFilters;
   counters: Counters | undefined;
   teams: Team[];
@@ -111,7 +113,7 @@ export default function ConversationList(p: Props) {
           {/* Small screens have no queue column: the same choices live in this selector. */}
           <select
             aria-label="Fila"
-            className="h-8 max-w-[55%] rounded-md border bg-background px-2 text-xs lg:hidden"
+            className={cn("h-8 max-w-[55%] rounded-md border bg-background px-2 text-xs", p.queueColumnHidden ? "2xl:hidden" : "lg:hidden")}
             value={`${active.kind}:${active.id}`}
             onChange={(e) => {
               const [kind, ...rest] = e.target.value.split(":");

@@ -1,4 +1,5 @@
 import type { ContactRecord } from "@/lib/ariiatalkContacts";
+import type { PeriodKey } from "../../../supabase/functions/_shared/ariiatalkIndicators";
 
 export type ConversationStatus = "aberta" | "em_atendimento" | "pendente" | "resolvida";
 export type ConversationPriority = "baixa" | "normal" | "alta" | "urgente";
@@ -105,4 +106,25 @@ export type ContactHistory = { conversations: ContactConversation[]; tickets: Ti
 export type TicketConversation = {
   id: string; nome_contato: string | null; remote_jid: string; is_grupo: boolean; status: ConversationStatus;
   ultima_mensagem_em: string | null; responsavel_nome: string | null; tipo: "criado" | "vinculado"; vinculado_em: string;
+};
+
+/** Filters of the Indicadores area; they live in the URL. */
+export type IndicatorFilters = {
+  periodo: PeriodKey; de: string | null; ate: string | null;
+  equipe_id: number | null; responsavel_id: number | null; instancia_id: string | null;
+  status: ConversationStatus | null; prioridade: ConversationPriority | null;
+};
+type TimeStat = { n: number; media: number | null; mediana: number | null };
+export type Indicators = {
+  resumo: {
+    conversas: number; novas: number; resolvidas: number; em_aberto: number; sem_responsavel: number;
+    mensagens_recebidas: number; mensagens_enviadas: number; chamados_criados: number; chamados_vinculados: number;
+    primeira_resposta: TimeStat; resolucao: TimeStat;
+  };
+  por_status: Partial<Record<ConversationStatus, number>>;
+  por_prioridade: Partial<Record<ConversationPriority, number>>;
+  por_tecnico: Array<{ id: number; nome: string | null; conversas: number; resolvidas: number; mensagens: number }>;
+  por_equipe: Array<{ id: number | null; nome: string | null; conversas: number; resolvidas: number }>;
+  por_instancia: Array<{ id: string | null; nome: string | null; conversas: number; recebidas: number; enviadas: number }>;
+  por_dia: Array<{ dia: string; novas: number; resolvidas: number }>;
 };

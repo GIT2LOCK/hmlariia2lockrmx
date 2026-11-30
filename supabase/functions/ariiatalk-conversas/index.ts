@@ -12,6 +12,7 @@ import { ownsFolder } from "./folders.ts";
 import { contactEditSchema, editedContactValues } from "./contactEdit.ts";
 import { ticketHandlers } from "./tickets.ts";
 import { CHANGES_MAX, sinceWithOverlap } from "../_shared/ariiatalkSync.ts";
+import { indicatorRange } from "../_shared/ariiatalkIndicators.ts";
 
 const SCOPE = "ariiatalk-conversas";
 type Caller = { id: number; nome?: string | null; permissao?: string | null };
@@ -57,6 +58,11 @@ const ChangesInput = ListInput.omit({ cursor: true }).extend({
   ids: z.array(zUuid).min(1).max(CHANGES_MAX).optional(),
   desde: z.string().max(40).refine(isDate).optional(),
 }).refine((v) => !!v.ids !== !!v.desde);
+const IndicatorsInput = z.object({
+  de: z.string().max(40), ate: z.string().max(40),
+  equipe_id: zId.nullish(), responsavel_id: zId.nullish(), instancia_id: zUuid.nullish(),
+  status: z.enum(CONVERSATION_STATUSES).nullish(), prioridade: z.enum(CONVERSATION_PRIORITIES).nullish(),
+});
 const Target = z.object({ conversation_id: zUuid });
 
 async function listRows(db: Db, callerId: number, input: Partial<z.infer<typeof ListInput>> & { conversa_id?: string; ids?: string[] }) {
@@ -152,6 +158,20 @@ const handlers: Record<string, Handler> = {
     }
     const [rows, contadores] = await Promise.all([listRows(db, caller.id, { ...filters, ids }), counters(db, caller.id)]);
     return json({ ids, conversations: rows.slice(0, CHANGES_MAX), contadores, agora });
+  },
+
+  // Indicators: every number of the report in one aggregated query, only when the report is opened.
+  async indicators({ db, body }) {
+    const parsed = IndicatorsInput.safeParse(body);
+    const range = parsed.success ? indicatorRange(parsed.data.de, parsed.data.ate) : null;
+    if (!parsed.success || !range) return json({ error: "invalid_period" }, 400);
+    const { data, error } = await db.rpc("fn_ariiatalk_indicadores", {
+      _de: range.de, _ate: range.ate,
+      _equipe_id: parsed.data.equipe_id ?? null, _responsavel_id: parsed.data.responsavel_id ?? null,
+      _instancia_id: parsed.data.instancia_id ?? null, _status: parsed.data.status ?? null, _prioridade: parsed.data.prioridade ?? null,
+    });
+    if (error) { logFailure(SCOPE, "indicators_failed", error); return json({ error: "indicators_failed" }, 500); }
+    return json({ periodo: range, indicadores: data });
   },
 
   async get({ db, caller, body }) {
