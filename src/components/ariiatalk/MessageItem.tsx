@@ -19,6 +19,11 @@ type Props = {
   onJump: (messageId: string) => void;
 };
 
+const FAILURE: Record<string, string> = {
+  instance_disconnected: "Não enviada: número desconectado",
+  whatsapp_delivery_failed: "O WhatsApp não entregou",
+};
+
 function time(iso: string) {
   return new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 }
@@ -97,9 +102,9 @@ export default function MessageItem({ message: m, userId, isGroup, highlighted, 
           {outgoing && <Delivery status={m.status} />}
         </p>
       </div>
-      {m.status === "erro" && (
+      {(m.status === "erro" || canRetryMessage(m)) && (
         <p className="mt-1 flex items-center gap-2 text-xs text-destructive">
-          Não enviada ({m.tentativas} de 3 tentativas)
+          {m.status === "erro" ? `${FAILURE[m.erro_codigo ?? ""] ?? "Não enviada"} (${m.tentativas} de 3 tentativas)` : "Envio não confirmado"}
           {canRetryMessage(m) && (
             <button type="button" disabled={busy} onClick={() => onRetry(m)} className="inline-flex items-center gap-1 font-medium underline underline-offset-2 disabled:opacity-50">
               <RotateCw className="h-3 w-3" />Tentar de novo

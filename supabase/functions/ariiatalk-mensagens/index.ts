@@ -4,6 +4,7 @@ import { requireAriiaTalkAccess, authErrorResponse } from "../_shared/authz.ts";
 import { normalizeSignature, outgoingText } from "../_shared/ariiatalkSignature.ts";
 import { MESSAGE_PAGE, canRetryMessage, pageWithCursor, sentConversationUpdate } from "../_shared/ariiatalkLifecycle.ts";
 import { buildQuoted, quoteSnapshot } from "../_shared/ariiatalkMessageActions.ts";
+import { sendFailureCode } from "../_shared/ariiatalkEvolution.ts";
 import { cors, json, zUuid, logFailure, logEvent, evolutionConfig, type Db } from "../_shared/ariiatalkCore.ts";
 import { annotateMessage, editMessage } from "./messageActions.ts";
 
@@ -25,17 +26,25 @@ async function withAnnotations(db: Db, messages: any[]) {
 /** Sends one stored outgoing message through Evolution and records the result on the same row. */
 async function deliver(db: Db, caller: Caller, message: any) {
   const { data: conversation, error: conversationError } = await db.from("ariiatalk_conversas")
-    .select("id, remote_jid, status, responsavel_id, primeira_resposta_em, ariiatalk_instancias(evolution_instance_name)")
+    .select("id, remote_jid, status, responsavel_id, primeira_resposta_em, ariiatalk_instancias(evolution_instance_name, status)")
     .eq("id", message.conversa_id).maybeSingle();
   if (conversationError || !conversation) return json({ error: "conversation_not_found" }, 404);
   const instanceData = conversation.ariiatalk_instancias as any;
-  const instanceName = (Array.isArray(instanceData) ? instanceData[0] : instanceData)?.evolution_instance_name;
+  const instanceRow = Array.isArray(instanceData) ? instanceData[0] : instanceData;
+  const instanceName = instanceRow?.evolution_instance_name;
   const evo = evolutionConfig();
 
-  const fail = async (code: string, status: number) => {
-    await db.from("ariiatalk_mensagens").update({ status: "erro", erro_codigo: code, tentativas: message.tentativas + 1 }).eq("id", message.id);
+  const fail = async (rawCode: string, status: number) => {
+    const code = sendFailureCode(rawCode, instanceRow?.status);
+    const failed = { status: "erro", erro_codigo: code, tentativas: message.tentativas + 1, enviada_em: null };
+    // Only a send still waiting becomes a failure: if WhatsApp already confirmed it, it stays sent.
+    const { data: marked } = await db.from("ariiatalk_mensagens").update(failed).eq("id", message.id).eq("status", "pendente").select("id");
+    if (!marked?.length) {
+      const { data: current } = await db.from("ariiatalk_mensagens").select(FIELDS).eq("id", message.id).maybeSingle();
+      if (current && current.status !== "erro" && current.status !== "pendente") return json({ success: true, message: { ...message, ...current } });
+    }
     logFailure(SCOPE, code, { message: `mensagem ${message.id}` });
-    return json({ error: code, message: { ...message, status: "erro", erro_codigo: code, tentativas: message.tentativas + 1 } }, status);
+    return json({ error: code, message: { ...message, ...failed } }, status);
   };
   if (!instanceName) return await fail("conversation_instance_not_found", 404);
   if (!evo) return await fail("evolution_secrets_not_configured", 503);
@@ -68,12 +77,22 @@ async function deliver(db: Db, caller: Caller, message: any) {
 
   const key = evoData?.key ?? evoData?.data?.key ?? evoData?.message?.key ?? null;
   const sentAt = new Date().toISOString();
-  const sent = { status: "enviada", enviada_em: sentAt, erro_codigo: null, tentativas: message.tentativas + 1 };
-  // The webhook echo may already have stored the provider id on this row.
-  const { error: updateError } = await db.from("ariiatalk_mensagens")
-    .update({ ...sent, ...(key?.id ? { evolution_message_id: key.id, evolution_key: key } : {}) }).eq("id", message.id);
-  if (updateError?.code === "23505") await db.from("ariiatalk_mensagens").update(sent).eq("id", message.id);
-  else if (updateError) logFailure(SCOPE, "sent_message_update_failed", updateError);
+  const meta = { enviada_em: sentAt, erro_codigo: null, tentativas: message.tentativas + 1 };
+  const provider = key?.id ? { evolution_message_id: key.id, evolution_key: key } : {};
+  // The webhook may already have confirmed (or even delivered) this message: status never goes backwards.
+  let { data: marked, error: updateError } = await db.from("ariiatalk_mensagens")
+    .update({ ...meta, ...provider, status: "enviada" }).eq("id", message.id).in("status", ["pendente", "erro"]).select("id, status");
+  if (updateError?.code === "23505") {
+    ({ data: marked, error: updateError } = await db.from("ariiatalk_mensagens")
+      .update({ ...meta, status: "enviada" }).eq("id", message.id).in("status", ["pendente", "erro"]).select("id, status"));
+  }
+  if (updateError) logFailure(SCOPE, "sent_message_update_failed", updateError);
+  let finalStatus = "enviada";
+  if (!updateError && !marked?.length) {
+    const { data: current } = await db.from("ariiatalk_mensagens").update({ tentativas: meta.tentativas, erro_codigo: null }).eq("id", message.id).select("status").maybeSingle();
+    finalStatus = current?.status ?? "enviada";
+  }
+  const sent = { ...meta, status: finalStatus };
 
   const update = sentConversationUpdate(conversation, message.conteudo, sentAt, caller.id);
   const { error: conversationUpdateError } = await db.from("ariiatalk_conversas").update(update).eq("id", conversation.id);
@@ -167,8 +186,11 @@ Deno.serve(async (req) => {
       if (!message) return json({ error: "message_not_found" }, 404);
       if (!canRetryMessage(message)) return json({ error: "retry_not_allowed" }, 409);
       // Claims the row so two clicks cannot send the same message twice.
-      const { data: claimed } = await db.from("ariiatalk_mensagens").update({ status: "pendente" })
-        .eq("id", message.id).eq("status", "erro").select("id");
+      // The attempt start is stamped so an interrupted send can be told apart from one in progress.
+      let claim = db.from("ariiatalk_mensagens").update({ status: "pendente", enviada_em: new Date().toISOString() })
+        .eq("id", message.id).eq("status", message.status).eq("tentativas", message.tentativas);
+      claim = message.enviada_em ? claim.eq("enviada_em", message.enviada_em) : claim.is("enviada_em", null);
+      const { data: claimed } = await claim.select("id");
       if (!claimed?.length) return json({ error: "retry_not_allowed" }, 409);
       return await deliver(db, caller, message);
     }

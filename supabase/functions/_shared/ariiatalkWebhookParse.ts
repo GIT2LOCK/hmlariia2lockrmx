@@ -55,10 +55,4 @@ export function deliveryStatusChange(raw: unknown): { status: string; from: stri
   return { status, from: Object.keys(STATUS_RANK).filter((s) => STATUS_RANK[s] < STATUS_RANK[status]) };
 }
 
-export function connectionStatus(state: unknown): string | null {
-  const value = String(state ?? "").toLowerCase();
-  if (["open", "connected"].includes(value)) return "connected";
-  if (["close", "closed", "disconnected"].includes(value)) return "disconnected";
-  if (["connecting", "refused"].includes(value)) return "connecting";
-  return null;
-}
+export { connectionStatus } from "./ariiatalkEvolution.ts";

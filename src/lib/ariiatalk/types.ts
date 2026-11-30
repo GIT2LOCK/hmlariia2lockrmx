@@ -65,7 +65,10 @@ export type TalkEvent = { id: number; tipo: string; dados: Record<string, unknow
 
 export type Staff = { id: number; nome: string };
 export type Team = { id: number; nome: string };
-export type Instance = { id: string; nome: string; telefone: string | null; status: string; equipe_id?: number | null; evolution_instance_name?: string };
+export type Instance = {
+  id: string; nome: string; telefone: string | null; status: string; equipe_id?: number | null; evolution_instance_name?: string;
+  recebimento_ok?: boolean; ultima_sincronizacao_em?: string | null;
+};
 export type Tag = { id: string; nome: string; cor: string | null };
 export type Folder = { id: string; nome: string; cor: string | null };
 export type Counters = Partial<Record<QueueKey, number>> & {

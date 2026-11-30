@@ -32,3 +32,21 @@ export function evolutionConfig() {
   const apiKey = Deno.env.get("EVOLUTION_API_KEY");
   return apiUrl && apiKey ? { apiUrl, apiKey } : null;
 }
+
+/** One Evolution call with a time limit. Never throws: `ok` false carries the HTTP status (0 = no answer). */
+export async function evolutionRequest(path: string, method = "GET", body?: unknown, timeoutMs = 15000): Promise<{ ok: boolean; status: number; data: any }> {
+  const evo = evolutionConfig();
+  if (!evo) return { ok: false, status: 0, data: null };
+  try {
+    const res = await fetch(`${evo.apiUrl}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", apikey: evo.apiKey },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}

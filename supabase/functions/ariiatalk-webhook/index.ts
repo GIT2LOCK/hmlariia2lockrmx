@@ -4,6 +4,7 @@ import { quotedContext, editedContent, cleanEditedText } from "../_shared/ariiat
 import { attachmentLabel, incomingConversationUpdate } from "../_shared/ariiatalkLifecycle.ts";
 import { connectionStatus, deliveryStatusChange, parseMessage } from "../_shared/ariiatalkWebhookParse.ts";
 import { json, logFailure, logEvent, evolutionConfig } from "../_shared/ariiatalkCore.ts";
+import { WEBHOOK_TOKEN_HEADER, phoneFromJid, resolveRemoteJid, safeEqual } from "../_shared/ariiatalkEvolution.ts";
 
 const SCOPE = "ariiatalk-webhook";
 
@@ -40,8 +41,8 @@ Deno.serve(async (req) => {
 
   // Called by Evolution, not by a signed-in user: the shared secret is the caller check.
   const expectedToken = Deno.env.get("ARIIATALK_WEBHOOK_SECRET");
-  const suppliedToken = new URL(req.url).searchParams.get("token");
-  if (!expectedToken || !suppliedToken || suppliedToken !== expectedToken) return json({ error: "unauthorized" }, 401);
+  const suppliedToken = req.headers.get(WEBHOOK_TOKEN_HEADER) ?? new URL(req.url).searchParams.get("token");
+  if (!safeEqual(suppliedToken, expectedToken)) return json({ error: "unauthorized" }, 401);
 
   try {
     const body = await req.json();
@@ -53,13 +54,15 @@ Deno.serve(async (req) => {
     const { data: instance, error: instanceError } = await db.from("ariiatalk_instancias")
       .select("id, equipe_id").eq("evolution_instance_name", instanceName).maybeSingle();
     if (instanceError) { logFailure(SCOPE, "instance_lookup_failed", instanceError); return json({ error: "instance_lookup_failed" }, 500); }
-    if (!instance) return json({ error: "instance_not_found" }, 404);
+    // A number Ariia does not manage: answering 2xx stops Evolution from resending it.
+    if (!instance) return json({ received: true, ignored: true });
 
     if (event === "CONNECTION_UPDATE") {
       const status = connectionStatus(body.data?.state ?? body.data?.instance?.state);
       if (status) {
         const now = new Date().toISOString();
-        const { error } = await db.from("ariiatalk_instancias").update({ status, ultima_sincronizacao_em: now }).eq("id", instance.id);
+        const phone = status === "connected" ? phoneFromJid(body.data?.wuid ?? body.data?.ownerJid ?? body.sender) : null;
+        const { error } = await db.from("ariiatalk_instancias").update({ status, ultima_sincronizacao_em: now, ...(phone ? { telefone: phone } : {}) }).eq("id", instance.id);
         if (error) { logFailure(SCOPE, "instance_status_update_failed", error); return json({ error: "instance_status_update_failed" }, 500); }
       }
       return json({ received: true });
@@ -70,7 +73,7 @@ Deno.serve(async (req) => {
         const messageId = textValue(item?.key?.id ?? item?.keyId ?? item?.id);
         const change = deliveryStatusChange(item?.update?.status ?? item?.status);
         if (!messageId || !change) continue;
-        const { error } = await db.from("ariiatalk_mensagens").update({ status: change.status })
+        const { error } = await db.from("ariiatalk_mensagens").update({ status: change.status, ...(change.status === "erro" ? { erro_codigo: "whatsapp_delivery_failed" } : {}) })
           .eq("instancia_id", instance.id).eq("evolution_message_id", messageId).eq("direcao", "saida").in("status", change.from);
         if (error) { logFailure(SCOPE, "message_status_update_failed", error); return json({ error: "message_status_update_failed" }, 500); }
       }
@@ -84,7 +87,7 @@ Deno.serve(async (req) => {
 
     for (const item of getItems(body.data)) {
       const key = item?.key ?? item?.data?.key ?? {};
-      const remoteJid = textValue(key.remoteJid ?? item?.remoteJid);
+      const remoteJid = resolveRemoteJid(key, item);
       if (!remoteJid || remoteJid === "status@broadcast") { ignored++; continue; }
       const messageId = textValue(key.id ?? item?.messageId);
 
@@ -141,6 +144,8 @@ Deno.serve(async (req) => {
         if (pending && matchesOutboundEcho(pending, parsed.conteudo)) {
           const { error } = await db.from("ariiatalk_mensagens").update({ evolution_message_id: messageId, evolution_key: key }).eq("id", pending.id);
           if (error && error.code !== "23505") { logFailure(SCOPE, "pending_echo_update_failed", error); return json({ error: "pending_echo_update_failed" }, 500); }
+          // WhatsApp confirmed it: a send whose answer was lost no longer looks pending or failed.
+          if (!error) await db.from("ariiatalk_mensagens").update({ status: "enviada", enviada_em: date, erro_codigo: null }).eq("id", pending.id).in("status", ["pendente", "erro"]);
           processed++;
           continue;
         }

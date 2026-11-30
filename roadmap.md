@@ -93,7 +93,9 @@
 - [x] Etapa 4: aba Chamados na conversa (abrir pelo fluxo de chamados com vínculo automático, vincular existente com busca por número/título/solicitante/unidade/técnico e status, desvincular), histórico do contato (outras conversas e chamados), linha do tempo com atalho para o chamado e atalho para a conversa dentro do chamado (só Administrador/Super Admin); função implantada.
 - [x] Etapa 4: 12 testes das regras de vínculo e busca passaram (147 no total) e conferência visual com dados simulados (7 verificações).
 - [ ] Etapa 4: validar com conversa e chamado reais; depende de conta real de Administrador e de um número de WhatsApp conectado.
-- [ ] Etapa 5: Evolution (webhook idempotente, falhas, tentativas, instâncias).
+- [x] Etapa 5: Evolution — recebimento ativado automaticamente ao cadastrar o número (sem mídia), aviso e botão quando o recebimento está inativo, telefone e situação do número, equipe por número, desconectar/editar/atualizar todos, janela do QR que fecha sozinha; envio que nunca regride de situação, falha explicada quando o número está desconectado, nova tentativa para envio interrompido, mesma pessoa nunca vira duas conversas; 3 funções implantadas.
+- [x] Etapa 5: 9 testes novos das regras (156 no total) e conferência visual da tela de números com dados simulados (8 verificações).
+- [ ] Etapa 5: validar com um número real (cadastrar, ler o QR, receber e enviar); depende de conta real de Administrador.
 - [ ] Etapa 6: otimização (cache, tempo real, logs).
 - [ ] Etapa 7: design e indicadores.
 - [ ] Etapa 8: testes.

@@ -59,6 +59,14 @@ const MESSAGES: Record<string, string> = {
   evolution_connect_failed: "Não foi possível gerar o QR Code. Tente de novo.",
   evolution_status_failed: "Não foi possível consultar a conexão deste número agora.",
   evolution_instance_deletion_failed: "Não foi possível excluir este número no WhatsApp.",
+  instance_disconnected: "O número de WhatsApp desta conversa está desconectado. Reconecte em Números e tente de novo.",
+  instance_name_taken: "Já existe um número com esse nome no WhatsApp. Escolha outro nome.",
+  instance_missing_in_evolution: "Este número não existe mais no serviço do WhatsApp. Exclua e cadastre de novo.",
+  instance_not_found: "Este número não existe mais.",
+  invalid_team: "Esta equipe não está mais ativa.",
+  webhook_set_failed: "Não foi possível ativar o recebimento de mensagens. Tente de novo.",
+  evolution_disconnect_failed: "Não foi possível desconectar este número agora.",
+  whatsapp_delivery_failed: "O WhatsApp não conseguiu entregar a mensagem.",
 };
 
 /** Friendly text for the user; never the raw technical error. */

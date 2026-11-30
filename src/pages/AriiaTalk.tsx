@@ -396,7 +396,7 @@ export default function AriiaTalk() {
         />
       )}
 
-      {view === "numeros" && <InstancesView userId={userId} onChanged={() => { if (userId) void qc.invalidateQueries({ queryKey: talkKeys.bootstrap(userId) }); }} />}
+      {view === "numeros" && <InstancesView userId={userId} teams={boot.equipes} onChanged={() => { if (userId) void qc.invalidateQueries({ queryKey: talkKeys.bootstrap(userId) }); }} />}
 
       {view === "conversas" && (
         <div className="flex min-h-0 flex-1">

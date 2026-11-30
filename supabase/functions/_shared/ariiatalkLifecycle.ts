@@ -1,5 +1,6 @@
 // Pure AriiaTalk rules, shared by the Edge Functions and the app tests.
 // No Deno or npm imports here.
+import { isStalePending } from "./ariiatalkEvolution.ts";
 
 export const CONVERSATION_STATUSES = ["aberta", "em_atendimento", "pendente", "resolvida"] as const;
 export const CONVERSATION_PRIORITIES = ["baixa", "normal", "alta", "urgente"] as const;
@@ -61,8 +62,13 @@ export function incomingConversationUpdate(currentStatus: string, preview: strin
   };
 }
 
-export function canRetryMessage(m: { direcao: string; status: string; tentativas: number }) {
-  return m.direcao === "saida" && m.status === "erro" && m.tentativas < MAX_SEND_ATTEMPTS;
+/** Retry: a failed send, or one interrupted before any answer; never more than 3 attempts. */
+export function canRetryMessage(
+  m: { direcao: string; status: string; tentativas: number; evolution_message_id?: string | null; enviada_em?: string | null; criado_em?: string | null },
+  now = Date.now(),
+) {
+  if (m.direcao !== "saida" || m.tentativas >= MAX_SEND_ATTEMPTS) return false;
+  return m.status === "erro" || isStalePending(m, now);
 }
 
 /** Attachments are not stored: only a notice with type and name. */
