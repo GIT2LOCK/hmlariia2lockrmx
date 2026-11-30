@@ -1,0 +1,2 @@
+REVOKE ALL ON public.ariiatalk_instancias, public.ariiatalk_conversas, public.ariiatalk_mensagens, public.ariiatalk_leituras, public.ariiatalk_contato_notas, public.ariiatalk_mensagem_anotacoes, public.ariiatalk_pastas, public.ariiatalk_conversa_pastas, public.ariiatalk_etiquetas, public.ariiatalk_conversa_etiquetas, public.ariiatalk_conversa_chamados, public.ariiatalk_respostas_rapidas, public.ariiatalk_assinaturas, public.ariiatalk_eventos FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.ariiatalk_conversas TO authenticated;

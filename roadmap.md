@@ -84,3 +84,13 @@
 - [x] Dropdown com iniciais por técnico, marcação "(você)", item "Eu" quando fora da lista e separador acima de "Sem responsável".
 - [x] Conferir em tela: 3 estados (sem responsável, outro técnico, você) com conteúdo centralizado dentro da pílula e mesma altura dos botões vizinhos; prévia temporária removida.
 - [ ] Validar com conversa real: bloqueado por ausência de sessão autenticada no Supabase externo.
+## AriiaTalk novo (Prompt Master) — sem anexos
+- [x] Etapa 1: auditoria e proposta aprovada.
+- [x] Etapa 2: tabelas, RLS, acesso só ADMIN/SUPERADMIN (tela + servidor), Evolution v2.3.7 confirmada.
+- [ ] Etapa 3: central de atendimento (filas, lista paginada, chat, atribuição com trava, status, prioridade, notas, etiquetas, pastas); adaptar as 4 funções ao novo esquema e retirar o código de anexos.
+- [ ] Etapa 4: contatos e chamados (abrir, vincular, navegação nos dois sentidos).
+- [ ] Etapa 5: Evolution (webhook idempotente, falhas, tentativas, instâncias).
+- [ ] Etapa 6: otimização (cache, tempo real, logs).
+- [ ] Etapa 7: design e indicadores.
+- [ ] Etapa 8: testes.
+- [ ] Depois: nova forma de anexos, a definir com o usuário.
