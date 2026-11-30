@@ -25,7 +25,7 @@ import {
 import { TalkError, talk, talkErrorMessage } from "@/lib/ariiatalk/api";
 import { conversationName, filtersFromParams, listRequest } from "@/lib/ariiatalk/labels";
 import { detectNotifications, playNotificationSound, type NotifiableConversation } from "@/lib/ariiatalkNotifications";
-import type { Bootstrap, Conversation, ConversationPriority, ConversationStatus, Folder, ListFilters, Message, Tag, TalkContact } from "@/lib/ariiatalk/types";
+import type { Bootstrap, Conversation, ConversationPriority, ConversationStatus, Folder, LinkedTicket, ListFilters, Message, Tag, TalkContact } from "@/lib/ariiatalk/types";
 
 type View = "conversas" | "contatos" | "numeros";
 type EmpresaOpt = { id: number; nome_fantasia: string; cor: string | null };
@@ -320,6 +320,19 @@ export default function AriiaTalk() {
     if (!show()) toast.info("Essa mensagem é mais antiga. Use \"Carregar mensagens anteriores\" para chegar até ela.");
   }, []);
 
+  // A ticket opened from the chat is linked to that conversation right away.
+  const linkCreatedTicket = async (conversationId: string, contactId: number | null, ticketId: number | null) => {
+    try {
+      if (!ticketId) throw new Error("ticket_id_missing");
+      const data = await talk<{ tickets: LinkedTicket[] }>("conversas", { action: "link_ticket", conversation_id: conversationId, ticket_id: ticketId, tipo: "criado" });
+      qc.setQueryData(talkKeys.tickets(conversationId), data.tickets);
+      void qc.invalidateQueries({ queryKey: talkKeys.messages(conversationId) });
+      if (contactId) void qc.invalidateQueries({ queryKey: talkKeys.contactHistory(contactId) });
+    } catch {
+      toast.warning("O chamado foi aberto, mas não ficou ligado a esta conversa.", { description: "Use Vincular chamado, na aba Chamados, para ligá-lo." });
+    }
+  };
+
   const startConversation = async (contact: TalkContact) => {
     setStartingId(contact.id);
     const data = await run(() => talk<{ conversation_id: string }>("conversas", { action: "start_conversation", contact_id: contact.id }), "Não foi possível abrir a conversa.");
@@ -480,6 +493,7 @@ export default function AriiaTalk() {
                       onLinkContact={linkContact}
                       onEditContact={setEditingContact}
                       onOpenTicket={() => setTicketOpen(true)}
+                      onOpenConversation={(id) => setParam({ c: id })}
                       onJump={(id) => void jump(id)}
                     />
                   </div>
@@ -525,6 +539,7 @@ export default function AriiaTalk() {
         empresas={registry.data?.empresas ?? []}
         unidades={registry.data?.unidades ?? []}
         staff={boot.staff}
+        onCreated={(ticketId) => { if (selected) void linkCreatedTicket(selected.id, selected.contato_id, ticketId); }}
       />
 
       <Dialog open={!!deletingFolder} onOpenChange={(open) => !open && setDeletingFolder(null)}>

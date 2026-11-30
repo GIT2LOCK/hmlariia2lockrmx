@@ -58,7 +58,7 @@ export function listRequest(filters: ListFilters) {
 
 const name = (v: unknown) => (typeof v === "string" && v ? v : null);
 
-/** One readable line for a history event (assignee, team, status, priority). */
+/** One readable line for a history event (assignee, team, status, priority, ticket). */
 export function eventText(event: TalkEvent): string {
   const who = event.usuarios?.nome ?? "Sistema";
   const d = event.dados ?? {};
@@ -74,6 +74,11 @@ export function eventText(event: TalkEvent): string {
       return `${who} mudou a prioridade para ${PRIORITY_LABELS[d.para as ConversationPriority] ?? String(d.para ?? "")}`;
     case "reabertura":
       return "Conversa reaberta por nova mensagem do contato";
+    case "chamado": {
+      const code = name(d.codigo) ?? "";
+      const verb = d.acao === "criado" ? "abriu" : d.acao === "desvinculado" ? "desvinculou" : "vinculou";
+      return `${who} ${verb} o chamado ${code}`.trim();
+    }
     default:
       return `${who} atualizou a conversa`;
   }
@@ -101,4 +106,10 @@ export function shortTime(iso: string | null | undefined, now = new Date()) {
 
 export function one<T>(v: T | T[] | null | undefined): T | null {
   return Array.isArray(v) ? v[0] ?? null : v ?? null;
+}
+
+/** Ticket to open from a history event; a removed link has nothing to open. */
+export function eventTicketId(event: TalkEvent): number | null {
+  const id = event.dados?.ticket_id;
+  return event.tipo === "chamado" && event.dados?.acao !== "desvinculado" && typeof id === "number" && id > 0 ? id : null;
 }

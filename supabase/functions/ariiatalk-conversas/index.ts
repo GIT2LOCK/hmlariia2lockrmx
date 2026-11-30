@@ -10,6 +10,7 @@ import {
 import { isPhotoFresh, profilePictureUrl, whatsappNumber } from "./profilePicture.ts";
 import { ownsFolder } from "./folders.ts";
 import { contactEditSchema, editedContactValues } from "./contactEdit.ts";
+import { ticketHandlers } from "./tickets.ts";
 
 const SCOPE = "ariiatalk-conversas";
 type Caller = { id: number; nome?: string | null; permissao?: string | null };
@@ -87,6 +88,8 @@ async function userName(db: Db, id: number | null) {
 }
 
 const handlers: Record<string, Handler> = {
+  ...ticketHandlers,
+
   // Everything the screen caches: one request when the module opens.
   async bootstrap({ db, caller }) {
     const [staff, equipes, instancias, etiquetas, pastas, contadores] = await Promise.all([

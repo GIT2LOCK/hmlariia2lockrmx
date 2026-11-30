@@ -37,7 +37,8 @@ import { TicketModal } from "@/components/TicketModal";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import DOMPurify from "dompurify";
-import { isCliente as isClienteRole, clientStatusLabel } from "@/lib/permissions";
+import { isCliente as isClienteRole, clientStatusLabel, canAccessAriiaTalk } from "@/lib/permissions";
+import TicketConversations from "@/components/ariiatalk/TicketConversations";
 import { TicketAttachmentList, translateTicketError, type AttachmentRow } from "@/components/tickets/TicketAttachmentList";
 import { buildStatusUpdate, updateTicketViaEdge } from "@/lib/ticketActions";
 
@@ -673,6 +674,7 @@ export default function ChamadoDetalhe() {
                   <DetailRow label="Técnico" value={ticket.usuarios?.nome} />
                 </DetailGroup>
               )}
+              {canAccessAriiaTalk(user.role) && <TicketConversations ticketId={ticketId} />}
             </div>
           </div>
         </TabsContent>

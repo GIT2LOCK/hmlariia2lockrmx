@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, LoaderCircle, Pencil, Plus, Search, Ticket, Trash2, UserPlus, X } from "lucide-react";
+import { Check, LoaderCircle, Pencil, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,6 +8,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import ContactAvatar from "./ContactAvatar";
+import ContactHistory from "./ContactHistory";
+import TicketsTab from "./TicketsTab";
+import { useConversationTickets } from "@/hooks/useAriiaTalk";
 import { tagColor } from "./ConversationList";
 import { talk, talkErrorMessage } from "@/lib/ariiatalk/api";
 import { PRIORITY_LABELS, PRIORITY_ORDER, conversationName, one, phoneLabel } from "@/lib/ariiatalk/labels";
@@ -38,6 +41,7 @@ type Props = {
   onLinkContact: (contactId: number | null) => void;
   onEditContact: (contact: TalkContact) => void;
   onOpenTicket: () => void;
+  onOpenConversation: (id: string) => void;
   onJump: (messageId: string) => void;
 };
 
@@ -105,6 +109,7 @@ export default function DetailsPanel(p: Props) {
   const [messageSearch, setMessageSearch] = useState("");
   const [newTag, setNewTag] = useState("");
   const [newTagColor, setNewTagColor] = useState<string>(TAG_PALETTE[0]);
+  const ticketCount = useConversationTickets(c.id).data?.length;
 
   const empresa = one(contact?.empresas);
   const unidade = one(contact?.unidades);
@@ -122,9 +127,10 @@ export default function DetailsPanel(p: Props) {
         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Fechar detalhes" onClick={p.onClose}><X className="h-4 w-4" /></Button>
       </div>
       <Tabs defaultValue="contato" className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-3 mt-3 grid grid-cols-2">
+        <TabsList className="mx-3 mt-3 grid grid-cols-3">
           <TabsTrigger value="contato">Contato</TabsTrigger>
           <TabsTrigger value="atendimento">Atendimento</TabsTrigger>
+          <TabsTrigger value="chamados">Chamados{ticketCount ? ` (${ticketCount})` : ""}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="contato" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
@@ -171,6 +177,7 @@ export default function DetailsPanel(p: Props) {
           )}
 
           {contact && <ContactNotes contactId={contact.id} />}
+          {contact && <ContactHistory key={contact.id} contactId={contact.id} currentConversationId={c.id} onOpenConversation={p.onOpenConversation} />}
 
           <div className="space-y-2">
             <h4 className={label}>Pesquisar na conversa</h4>
@@ -242,15 +249,14 @@ export default function DetailsPanel(p: Props) {
               })}</div>}
           </div>
 
-          <div className="space-y-2">
-            <h4 className={label}>Chamado</h4>
-            <Button size="sm" variant="outline" onClick={p.onOpenTicket}><Ticket className="h-4 w-4" />Abrir chamado</Button>
-          </div>
-
           <dl className="space-y-1 border-t pt-3 text-xs text-muted-foreground">
             <div className="flex justify-between gap-2"><dt>Número</dt><dd className="truncate text-foreground">{c.instancia_nome ?? "—"}</dd></div>
             <div className="flex justify-between gap-2"><dt>Iniciada em</dt><dd className="text-foreground">{new Date(c.criado_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}</dd></div>
           </dl>
+        </TabsContent>
+
+        <TabsContent value="chamados" className="min-h-0 flex-1 overflow-y-auto p-3">
+          <TicketsTab key={c.id} conversationId={c.id} contactId={c.contato_id} onOpenTicket={p.onOpenTicket} />
         </TabsContent>
       </Tabs>
     </aside>

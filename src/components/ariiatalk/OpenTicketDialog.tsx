@@ -27,7 +27,8 @@ interface Props {
   empresas: EmpresaOpt[];
   unidades: UnidadeOpt[];
   staff: Opt[];
-  onCreated?: (codigo: string | null) => void;
+  /** The page links the new ticket to the conversation it was opened from. */
+  onCreated?: (ticketId: number | null, codigo: string | null) => void;
 }
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -89,7 +90,7 @@ export default function OpenTicketDialog({ open, onOpenChange, prefill, empresas
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.error) throw new Error(data?.error || `Erro ${res.status}`);
       toast.success(`Chamado ${data.codigo || ""} aberto`, { description: form.email.trim() ? "O solicitante receberá as atualizações por e-mail." : "Sem e-mail: o solicitante não receberá atualizações." });
-      onCreated?.(data.codigo ?? null);
+      onCreated?.(typeof data.ticket_id === "number" ? data.ticket_id : null, data.codigo ?? null);
       onOpenChange(false);
     } catch (e: any) {
       setError(e?.message || String(e));

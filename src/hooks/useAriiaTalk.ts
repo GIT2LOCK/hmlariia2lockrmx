@@ -3,7 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type Que
 import { supabase } from "@/integrations/supabase/client";
 import { talk } from "@/lib/ariiatalk/api";
 import { listRequest } from "@/lib/ariiatalk/labels";
-import type { Bootstrap, Conversation, Counters, Cursor, ListFilters, Message, TalkEvent } from "@/lib/ariiatalk/types";
+import type { Bootstrap, Conversation, Counters, Cursor, LinkedTicket, ListFilters, Message, TalkEvent } from "@/lib/ariiatalk/types";
 
 const ROOT = "ariiatalk";
 type ListPage = { conversations: Conversation[]; next_cursor: Cursor; contadores?: Counters };
@@ -17,6 +17,9 @@ export const talkKeys = {
   conversation: (id: string) => [ROOT, "conversation", id] as const,
   messages: (id: string) => [ROOT, "messages", id] as const,
   older: (id: string) => [ROOT, "older", id] as const,
+  tickets: (id: string) => [ROOT, "tickets", id] as const,
+  contactHistory: (contactId: number) => [ROOT, "contact-history", contactId] as const,
+  ticketConversations: (ticketId: number) => [ROOT, "ticket-conversations", ticketId] as const,
 };
 
 /** Teams, attendants, numbers, tags, folders and counters: one request, kept for the session. */
@@ -97,6 +100,17 @@ export function patchConversation(qc: QueryClient, id: string, patch: (c: Conver
     pages: data.pages.map((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === id ? patch(c) : c)) })),
   });
   qc.setQueryData<Conversation>(talkKeys.conversation(id), (c) => c && patch(c));
+}
+
+/** Tickets linked to a conversation: fetched only while the details panel is open. */
+export function useConversationTickets(conversationId: string | null) {
+  return useQuery({
+    queryKey: talkKeys.tickets(conversationId ?? ""),
+    enabled: !!conversationId,
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => (await talk<{ tickets: LinkedTicket[] }>("conversas", { action: "list_tickets", conversation_id: conversationId })).tickets,
+  });
 }
 
 /** Refetches the list on screen; its first page brings the counters along. */

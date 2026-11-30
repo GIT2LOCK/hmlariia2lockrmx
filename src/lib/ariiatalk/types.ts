@@ -82,3 +82,20 @@ export type ListFilters = {
   prioridade: ConversationPriority | null;
   busca: string;
 };
+
+/** The few ticket fields AriiaTalk shows; the ticket itself lives in Chamados. */
+export type TicketCard = {
+  id: number; codigo: string; titulo: string; status: string; prioridade: string; data_abertura: string;
+  solicitante_nome: string | null; tecnico_nome: string | null; unidade_nome: string | null;
+};
+export type LinkedTicket = TicketCard & { tipo: "criado" | "vinculado"; vinculado_em: string };
+export type TicketSearchResult = TicketCard & { vinculado: boolean };
+export type ContactConversation = {
+  id: string; status: ConversationStatus; is_grupo: boolean; ultima_mensagem_em: string | null; criado_em: string;
+  instancia_nome: string | null; responsavel_nome: string | null;
+};
+export type ContactHistory = { conversations: ContactConversation[]; tickets: TicketCard[] };
+export type TicketConversation = {
+  id: string; nome_contato: string | null; remote_jid: string; is_grupo: boolean; status: ConversationStatus;
+  ultima_mensagem_em: string | null; responsavel_nome: string | null; tipo: "criado" | "vinculado"; vinculado_em: string;
+};

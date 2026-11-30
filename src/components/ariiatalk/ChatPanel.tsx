@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 import ContactAvatar from "./ContactAvatar";
 import ConversationAssignee from "./ConversationAssignee";
 import MessageItem from "./MessageItem";
-import { STATUS_LABELS, STATUS_ORDER, conversationName, eventText, phoneLabel } from "@/lib/ariiatalk/labels";
+import { Link } from "react-router-dom";
+import { STATUS_LABELS, STATUS_ORDER, conversationName, eventText, eventTicketId, phoneLabel } from "@/lib/ariiatalk/labels";
 import type { Conversation, ConversationStatus, Message, Staff, TalkEvent } from "@/lib/ariiatalk/types";
 
 type Props = {
@@ -165,6 +166,7 @@ export default function ChatPanel(p: Props) {
           ) : row.kind === "event" ? (
             <p key={`e-${row.event.id}`} className="px-4 text-center text-[11px] text-muted-foreground">
               {eventText(row.event)} · {new Date(row.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+              {eventTicketId(row.event) && <> · <Link to={`/dashboard/chamados/${eventTicketId(row.event)}`} className="font-medium text-foreground underline underline-offset-2 hover:text-primary">Ver chamado</Link></>}
             </p>
           ) : (
             <MessageItem
