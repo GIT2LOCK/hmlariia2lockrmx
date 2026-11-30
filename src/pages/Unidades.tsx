@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useUser } from "@/contexts/UserContext";
-import { Plus, Pencil, Trash2, Search, Eye, Loader2, Phone, Upload, History, Filter, ChevronDown, ChevronUp } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Eye, Loader2, Phone, Upload, History, Filter, ChevronDown, ChevronUp, Download } from "lucide-react";
 import { ImportUnidadesModal } from "@/components/ImportUnidadesModal";
 import { useCepLookup } from "@/hooks/useCepLookup";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -24,6 +24,7 @@ import { ClearableSelect } from "@/components/ClearableSelect";
 import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatCnpjMask, removeMask } from "@/lib/validators";
+import { buildUnidadesExportRows, downloadUnidadesExcel } from "@/lib/unidadesExport";
 
 interface Unidade {
   id: number; empresa_id: number; nome_unidade: string; codigo_unidade: string | null;
@@ -86,6 +87,7 @@ const Unidades = () => {
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   // Link state
   const [hostnamePrefix, setHostnamePrefix] = useState("");
@@ -266,6 +268,25 @@ const Unidades = () => {
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+  };
+
+  const exportSelected = async () => {
+    const selecionadas = unidades.filter((u) => selectedIds.has(u.id));
+    if (selecionadas.length === 0) return;
+    setExporting(true);
+    try {
+      const { data, error } = await supabase
+        .from("links_internet")
+        .select("id, unidade_id, finalidade, tipo_link, tipo_autenticacao, velocidade_download, velocidade_upload, ip_estatico, telefone_operadora, observacoes, operadoras(nome, telefone), dados_abertura_chamado(designacao, numero_contrato, numero_cliente, razao_social_abertura, cnpj_abertura)")
+        .in("unidade_id", selecionadas.map((u) => u.id));
+      if (error) throw error;
+      downloadUnidadesExcel(buildUnidadesExportRows(selecionadas, (data as any[]) || []));
+      toast({ title: `${selecionadas.length} unidade(s) exportada(s)` });
+    } catch {
+      toast({ title: "Não foi possível exportar", description: "Tente novamente em instantes.", variant: "destructive" });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const bulkRemove = async () => {
@@ -595,13 +616,17 @@ const Unidades = () => {
               </div>
             </div>
           )}
-          {canManageUsers && selectedIds.size > 0 && (
-            <div className="flex items-center gap-3 mt-3 p-2 rounded-md bg-destructive/10 border border-destructive/20">
+          {selectedIds.size > 0 && (
+            <div className="flex flex-wrap items-center gap-3 mt-3 p-2 rounded-md bg-muted border border-border">
               <span className="text-sm font-medium">{selectedIds.size} selecionada(s)</span>
-              <Button variant="destructive" size="sm" onClick={bulkRemove} disabled={deleting} className="gap-1">
+              <Button size="sm" onClick={exportSelected} disabled={exporting} className="gap-1">
+                {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                Exportar selecionadas
+              </Button>
+              {canManageUsers && <Button variant="destructive" size="sm" onClick={bulkRemove} disabled={deleting} className="gap-1">
                 {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                 Excluir selecionadas
-              </Button>
+              </Button>}
               <Button variant="ghost" size="sm" onClick={() => setSelectedIds(new Set())}>Limpar seleção</Button>
             </div>
           )}
@@ -610,11 +635,9 @@ const Unidades = () => {
           <Table>
             <TableHeader>
               <TableRow>
-                {canManageUsers && (
-                  <TableHead className="w-10">
-                    <Checkbox checked={allFilteredSelected && filtered.length > 0} onCheckedChange={toggleSelectAll} />
-                  </TableHead>
-                )}
+                <TableHead className="w-10">
+                  <Checkbox aria-label="Selecionar todas" checked={allFilteredSelected && filtered.length > 0} onCheckedChange={toggleSelectAll} />
+                </TableHead>
                 <TableHead>UDM</TableHead>
                 <TableHead>Unidade</TableHead>
                 <TableHead>Empresa</TableHead>
@@ -626,11 +649,9 @@ const Unidades = () => {
             <TableBody>
               {filtered.map((u) => (
                 <TableRow key={u.id} className={selectedIds.has(u.id) ? "bg-muted/50" : ""}>
-                  {canManageUsers && (
-                    <TableCell>
-                      <Checkbox checked={selectedIds.has(u.id)} onCheckedChange={() => toggleSelect(u.id)} />
-                    </TableCell>
-                  )}
+                  <TableCell>
+                    <Checkbox aria-label={`Selecionar ${u.nome_unidade}`} checked={selectedIds.has(u.id)} onCheckedChange={() => toggleSelect(u.id)} />
+                  </TableCell>
                   <TableCell className="font-mono text-xs">{u.codigo_unidade || "-"}</TableCell>
                   <TableCell className="font-medium">{u.nome_unidade}</TableCell>
                   <TableCell>{(u.empresas as any)?.nome_fantasia || "-"}</TableCell>
@@ -656,7 +677,7 @@ const Unidades = () => {
                 </TableRow>
               ))}
               {!loading && filtered.length === 0 && (
-                <TableRow><TableCell colSpan={canManageUsers ? 7 : 6} className="text-center text-muted-foreground py-8">Nenhuma unidade encontrada</TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">Nenhuma unidade encontrada</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
