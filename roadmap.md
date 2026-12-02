@@ -117,5 +117,5 @@
 - [x] Anexar e enviar arquivo (até 20 MB) direto ao MinIO, com legenda opcional e nova tentativa.
 - [x] Testes com MinIO real local e WhatsApp simulado passaram; funções implantadas.
 - [x] Endereço, bucket e chaves do MinIO informados.
-- [ ] Endereço da API do MinIO informado (com porta) não responde de fora do servidor: precisa de um endereço https público (aguardando o usuário).
+- [x] Endereço público da API do MinIO (s3.2lock.app.br) configurado e testado: gravar, ler, apagar e CORS do app e da prévia.
 - [ ] Ligar o MinIO na Evolution (S3_ENABLED) no servidor do usuário e validar com mensagem real.
