@@ -107,3 +107,8 @@
 - [x] Etapa 8: outros módulos — 23 telas abertas como Administrador sem erro, bloqueio do AriiaTalk conferido para Viewer, Usuário e Cliente, 181 testes da tela passando.
 - [ ] Etapa 8: confirmar com login real que tudo abre normalmente depois do reforço da validação de sessão; depende de conta real.
 - [ ] Depois: nova forma de anexos, a definir com o usuário.
+
+## AriiaTalk × Evolution: anexos sem passar pelo Supabase
+- [x] Auditoria: Evolution só é chamada pelo servidor, recebimento por webhook com segredo e sem mídia, duplicidade tratada, nenhum número cadastrado e nenhuma mensagem gravada ainda.
+- [ ] Aguardando o usuário: aprovar por onde os arquivos trafegam (serviço no servidor dele, sob demanda) e quem instala esse serviço.
+- [ ] Depois da aprovação: serviço de mídia sob demanda com cache, visualização na conversa, envio de anexos, fila de envio com novas tentativas progressivas sem duplicar.
