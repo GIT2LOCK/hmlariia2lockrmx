@@ -116,5 +116,6 @@
 - [x] Guardar só o caminho do arquivo recebido; mostrar foto, vídeo, áudio e documento direto do MinIO.
 - [x] Anexar e enviar arquivo (até 20 MB) direto ao MinIO, com legenda opcional e nova tentativa.
 - [x] Testes com MinIO real local e WhatsApp simulado passaram; funções implantadas.
-- [ ] Informar endereço da API do MinIO, bucket e chaves (aguardando o usuário).
+- [x] Endereço, bucket e chaves do MinIO informados.
+- [ ] Endereço da API do MinIO informado (com porta) não responde de fora do servidor: precisa de um endereço https público (aguardando o usuário).
 - [ ] Ligar o MinIO na Evolution (S3_ENABLED) no servidor do usuário e validar com mensagem real.
