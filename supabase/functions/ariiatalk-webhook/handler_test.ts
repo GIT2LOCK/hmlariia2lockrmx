@@ -191,3 +191,54 @@ Deno.test("conexão do número: abrir e fechar atualizam a situação e o telefo
   await send(db, { event: "connection.update", instance: "suporte", data: { state: "close" } });
   assertEquals([db.tables.ariiatalk_instancias[0].status, db.tables.ariiatalk_instancias[0].telefone], ["disconnected", "5511999990000"]);
 });
+
+// ---- Files kept in the server's MinIO ----
+const MINIO = { MINIO_ENDPOINT: "https://s3.teste.com.br", MINIO_BUCKET: "evolution", MINIO_ACCESS_KEY: "chave", MINIO_SECRET_KEY: "segredo" };
+function withMinio<T>(run: () => Promise<T>): Promise<T> {
+  for (const [k, v] of Object.entries(MINIO)) Deno.env.set(k, v);
+  return run().finally(() => { for (const k of Object.keys(MINIO)) Deno.env.delete(k); });
+}
+const photo = (id: string, mediaUrl?: string, key: Record<string, unknown> = {}) =>
+  upsert(id, { imageMessage: { mimetype: "image/jpeg", caption: "Veja", fileLength: 2048 }, ...(mediaUrl ? { mediaUrl } : {}) }, key);
+
+Deno.test("arquivo recebido: guarda só o caminho no MinIO, nunca o arquivo nem o endereço temporário", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    const calls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((input: any) => { calls.push(String(input)); return Promise.resolve(new Response("x")); }) as typeof fetch;
+    try {
+      await send(db, photo("F1", "http://minio:9000/evolution/inst-1/5511999990001%40s.whatsapp.net/imageMessage/F1.jpeg?X-Amz-Signature=abc"));
+    } finally { globalThis.fetch = original; }
+    const [message] = db.tables.ariiatalk_mensagens;
+    assertEquals([message.tipo, message.anexo_tipo, message.anexo_mime, message.anexo_tamanho, message.conteudo], ["anexo", "foto", "image/jpeg", 2048, "Veja"]);
+    assertEquals(message.anexo_chave, "inst-1/5511999990001@s.whatsapp.net/imageMessage/F1.jpeg");
+    assert(!JSON.stringify(message).includes("X-Amz-Signature"));
+    assertEquals(calls.length, 0, "receber um arquivo não baixa nada");
+  });
+});
+
+Deno.test("arquivo recebido de outro lugar ou sem MinIO configurado: fica só o aviso, sem caminho", async () => {
+  const semMinio = db0();
+  await send(semMinio, photo("F1", "http://minio:9000/evolution/inst-1/x/imageMessage/F1.jpeg"));
+  assertEquals(semMinio.tables.ariiatalk_mensagens[0].anexo_chave, null);
+  await withMinio(async () => {
+    const db = db0();
+    await send(db, photo("F2", "https://outro-servidor.com/outro/F2.jpeg"));
+    await send(db, photo("F3"));
+    assertEquals(db.tables.ariiatalk_mensagens.map((m: any) => m.anexo_chave), [null, null]);
+  });
+});
+
+Deno.test("arquivo enviado pelo Ariia: o eco do WhatsApp confirma a mesma mensagem, sem duplicar", async () => {
+  const conversation = { id: "22222222-2222-4222-8222-222222222222", instancia_id: INSTANCE.id, remote_jid: PHONE, status: "em_atendimento", nome_contato: "Marcos", contato_id: null };
+  const pending = {
+    id: "33333333-3333-4333-8333-333333333333", conversa_id: conversation.id, instancia_id: INSTANCE.id, direcao: "saida", tipo: "anexo",
+    anexo_tipo: "foto", anexo_chave: "ariiatalk/envios/c/u/foto.jpg", status: "pendente", enviado_por: 7, evolution_message_id: null, criado_em: new Date().toISOString(),
+  };
+  const db = db0({ ariiatalk_conversas: [conversation], ariiatalk_mensagens: [pending] });
+  assertEquals((await send(db, photo("ECO1", undefined, { fromMe: true }))).body.processed, 1);
+  assertEquals(db.tables.ariiatalk_mensagens.length, 1);
+  const [message] = db.tables.ariiatalk_mensagens;
+  assertEquals([message.status, message.evolution_message_id, message.anexo_chave], ["enviada", "ECO1", "ariiatalk/envios/c/u/foto.jpg"]);
+});

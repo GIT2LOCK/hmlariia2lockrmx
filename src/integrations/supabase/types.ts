@@ -553,6 +553,7 @@ export type Database = {
       }
       ariiatalk_mensagens: {
         Row: {
+          anexo_chave: string | null
           anexo_mime: string | null
           anexo_nome: string | null
           anexo_tamanho: number | null
@@ -582,6 +583,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          anexo_chave?: string | null
           anexo_mime?: string | null
           anexo_nome?: string | null
           anexo_tamanho?: number | null
@@ -610,6 +612,7 @@ export type Database = {
           tipo?: string
         }
         Update: {
+          anexo_chave?: string | null
           anexo_mime?: string | null
           anexo_nome?: string | null
           anexo_tamanho?: number | null

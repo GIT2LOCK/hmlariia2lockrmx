@@ -2,6 +2,7 @@ import { corsHeaders as sdkCorsHeaders } from "npm:@supabase/supabase-js@2/cors"
 import { z } from "npm:zod@3.25.76";
 import type { serviceClient } from "./grafana.ts";
 import { createLogThrottle, failureLine } from "./ariiatalkSync.ts";
+import { VIEW_EXPIRES_S, isSafeKey, mediaConfigFrom, mediaKind, presignUrl, type MediaConfig } from "./ariiatalkMedia.ts";
 
 export type Db = ReturnType<typeof serviceClient>;
 
@@ -56,4 +57,25 @@ export async function evolutionRequest(path: string, method = "GET", body?: unkn
   } catch {
     return { ok: false, status: 0, data: null };
   }
+}
+
+/** MinIO settings of the customer's server; null until they are configured. */
+export function mediaConfig(): MediaConfig | null {
+  return mediaConfigFrom((name) => Deno.env.get(name));
+}
+
+/**
+ * What the chat receives about a file: never the stored path, only a temporary address
+ * straight to MinIO (documents download with their original name).
+ */
+export async function withMediaUrl<T extends Record<string, any>>(row: T, config = mediaConfig()): Promise<T & { anexo_url: string | null }> {
+  const { anexo_chave: key, ...rest } = row;
+  let url: string | null = null;
+  if (config && isSafeKey(key)) {
+    const download = (row.anexo_tipo ?? mediaKind(row.anexo_mime)) === "documento";
+    // Signed from the start of the hour: the same file keeps the same address for that hour, so the browser reuses its copy.
+    const now = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
+    url = await presignUrl(config, { key, method: "GET", expires: VIEW_EXPIRES_S, downloadName: download ? row.anexo_nome ?? "arquivo" : null, now });
+  }
+  return { ...rest, anexo_url: url } as unknown as T & { anexo_url: string | null };
 }

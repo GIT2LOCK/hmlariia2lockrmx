@@ -2,7 +2,8 @@ import { matchesOutboundEcho } from "../_shared/ariiatalkSignature.ts";
 import { quotedContext, editedContent, cleanEditedText } from "../_shared/ariiatalkWebhookActions.ts";
 import { attachmentLabel, incomingConversationUpdate } from "../_shared/ariiatalkLifecycle.ts";
 import { connectionStatus, deliveryStatusChange, parseMessage } from "../_shared/ariiatalkWebhookParse.ts";
-import { json, logFailure, logEvent, evolutionConfig, type Db } from "../_shared/ariiatalkCore.ts";
+import { json, logFailure, logEvent, evolutionConfig, mediaConfig, type Db } from "../_shared/ariiatalkCore.ts";
+import { objectKeyFromUrl } from "../_shared/ariiatalkMedia.ts";
 import { WEBHOOK_TOKEN_HEADER, phoneFromJid, resolveRemoteJid, safeEqual } from "../_shared/ariiatalkEvolution.ts";
 import { createTtlCache } from "../_shared/ariiatalkSync.ts";
 
@@ -159,6 +160,27 @@ export async function handleWebhook(req: Request, db: Db): Promise<Response> {
         }
       }
 
+      // Evolution stores the file in the server's MinIO and announces where: only that path is kept.
+      const media = mediaConfig();
+      const mediaKey = parsed.anexo && media ? objectKeyFromUrl(item?.message?.mediaUrl ?? item?.mediaUrl, media.bucket) : null;
+
+      // The echo of a file sent from Ariia attaches to its pending row instead of becoming a second message.
+      if (fromMe && conversation && messageId && parsed.tipo === "anexo") {
+        const { data: pendingFile, error: pendingFileError } = await db.from("ariiatalk_mensagens").select("id")
+          .eq("conversa_id", conversation.id).eq("direcao", "saida").eq("tipo", "anexo").not("enviado_por", "is", null)
+          .is("evolution_message_id", null).in("status", ["pendente", "erro"])
+          .gte("criado_em", new Date(Date.now() - 120000).toISOString())
+          .order("criado_em", { ascending: true }).limit(1).maybeSingle();
+        if (pendingFileError) { logFailure(SCOPE, "pending_echo_query_failed", pendingFileError); return json({ error: "pending_echo_query_failed" }, 500); }
+        if (pendingFile) {
+          const { error } = await db.from("ariiatalk_mensagens").update({ evolution_message_id: messageId, evolution_key: key }).eq("id", pendingFile.id);
+          if (error && error.code !== "23505") { logFailure(SCOPE, "pending_echo_update_failed", error); return json({ error: "pending_echo_update_failed" }, 500); }
+          if (!error) await db.from("ariiatalk_mensagens").update({ status: "enviada", enviada_em: date, erro_codigo: null }).eq("id", pendingFile.id).in("status", ["pendente", "erro"]);
+          processed++;
+          continue;
+        }
+      }
+
       let conversationId = conversation?.id as string | undefined;
       let currentStatus = conversation?.status ?? "aberta";
       if (!conversationId) {
@@ -196,6 +218,7 @@ export async function handleWebhook(req: Request, db: Db): Promise<Response> {
         direcao: direction, tipo: parsed.tipo, conteudo: parsed.conteudo,
         anexo_tipo: parsed.anexo?.tipo ?? null, anexo_nome: parsed.anexo?.nome ?? null,
         anexo_mime: parsed.anexo?.mime ?? null, anexo_tamanho: parsed.anexo?.tamanho ?? null,
+        anexo_chave: mediaKey,
         status: fromMe ? "enviada" : "recebida", enviada_em: date,
         resposta_mensagem_id: quoteId, resposta_snapshot: snapshot,
         remetente_nome: isGroup && !fromMe ? senderName : null,

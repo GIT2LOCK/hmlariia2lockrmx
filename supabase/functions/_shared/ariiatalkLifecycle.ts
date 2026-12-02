@@ -71,10 +71,15 @@ export function canRetryMessage(
   return m.status === "erro" || isStalePending(m, now);
 }
 
-/** Attachments are not stored: only a notice with type and name. */
+/** Notice with type and name, used in previews and when the file itself cannot be shown. */
 export function attachmentLabel(kind: string | null | undefined, name?: string | null) {
   if (!kind) return "";
   return `Anexo recebido (${kind})${name ? `: ${name}` : ""}`;
+}
+
+/** List preview of a file sent from Ariia without a caption. */
+export function sentAttachmentLabel(kind: string | null | undefined, name?: string | null) {
+  return `Anexo enviado (${kind || "arquivo"})${name ? `: ${name}` : ""}`;
 }
 
 /** Escapes a user search term for ILIKE. */

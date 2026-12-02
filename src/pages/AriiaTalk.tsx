@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { uploadAttachment } from "@/lib/ariiatalk/media";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, LoaderCircle, MessageCircle, Smartphone, Users, Wifi, WifiOff } from "lucide-react";
@@ -262,11 +263,13 @@ export default function AriiaTalk() {
     const conversationId = message?.conversa_id ?? selectedId;
     if (conversationId) sync([conversationId]);
   };
-  const send = async (texto: string, replyTo: Message | null) => {
+  const send = async (texto: string, replyTo: Message | null, file: File | null = null) => {
     if (!selected) return false;
     setBusy(true);
     try {
-      const data = await talk<{ message: Message }>("mensagens", { action: "send", conversa_id: selected.id, texto, resposta_mensagem_id: replyTo?.id ?? null });
+      // The file goes from the browser straight to the server's MinIO; only its path is sent with the message.
+      const anexo = file ? await uploadAttachment(selected.id, file) : null;
+      const data = await talk<{ message: Message }>("mensagens", { action: "send", conversa_id: selected.id, texto, resposta_mensagem_id: replyTo?.id ?? null, ...(anexo ? { anexo } : {}) });
       afterMessage({ ...data.message, anotacoes: [] });
       return true;
     } catch (error) {

@@ -1,4 +1,4 @@
-// Pure parsing of Evolution webhook items. Media is never downloaded: only type and name are kept.
+// Pure parsing of Evolution webhook items. Media is never downloaded here: only type, name and size are read.
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;

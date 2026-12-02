@@ -29,6 +29,13 @@ export async function talk<T = Record<string, any>>(fn: Fn, body?: Record<string
 
 const MESSAGES: Record<string, string> = {
   forbidden: "Seu perfil não tem acesso ao AriiaTalk.",
+  media_not_configured: "O armazenamento de arquivos (MinIO) ainda não está configurado.",
+  media_unreachable: "O armazenamento de arquivos não respondeu. Tente de novo.",
+  media_not_found: "Este arquivo não está mais disponível.",
+  file_too_large: "O arquivo passa do limite de 20 MB.",
+  invalid_file: "Este arquivo não pode ser enviado.",
+  file_not_uploaded: "O arquivo não chegou ao armazenamento. Tente de novo.",
+  upload_failed: "Não foi possível enviar o arquivo ao armazenamento. Tente de novo.",
   missing_auth: "Sessão expirada. Entre novamente.",
   invalid_auth: "Sessão expirada. Entre novamente.",
   conversation_not_found: "Esta conversa não existe mais.",

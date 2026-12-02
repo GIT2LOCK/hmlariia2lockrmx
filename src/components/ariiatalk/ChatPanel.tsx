@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, CheckCircle2, LoaderCircle, PanelRight, Reply, RotateCcw, Send, Star, StickyNote, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, CheckCircle2, LoaderCircle, PanelRight, Paperclip, Reply, RotateCcw, Send, Star, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,8 @@ import ConversationAssignee from "./ConversationAssignee";
 import MessageItem from "./MessageItem";
 import { Link } from "react-router-dom";
 import { STATUS_LABELS, STATUS_ORDER, conversationName, eventText, eventTicketId, phoneLabel } from "@/lib/ariiatalk/labels";
+import { toast } from "sonner";
+import { MAX_UPLOAD_BYTES, fileSizeLabel } from "@/lib/ariiatalk/media";
 import type { Conversation, ConversationStatus, Message, Staff, TalkEvent } from "@/lib/ariiatalk/types";
 
 type Props = {
@@ -35,7 +37,7 @@ type Props = {
   onAssign: (responsavelId: number | null) => void;
   onStatus: (status: ConversationStatus) => void;
   onFavorite: (favorita: boolean) => void;
-  onSend: (text: string, replyTo: Message | null) => Promise<boolean>;
+  onSend: (text: string, replyTo: Message | null, file: File | null) => Promise<boolean>;
   onNote: (text: string) => Promise<boolean>;
   onEdit: (message: Message, text: string) => Promise<boolean>;
   onAnnotate: (message: Message, values: { sinalizada: boolean; nota: string; marcacao: string }) => Promise<boolean>;
@@ -61,6 +63,8 @@ export default function ChatPanel(p: Props) {
   const [mode, setMode] = useState<"mensagem" | "nota">("mensagem");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [file, setFile] = useState<File | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState<{ message: Message; text: string } | null>(null);
   const [annotating, setAnnotating] = useState<{ message: Message; nota: string; marcacao: string; sinalizada: boolean } | null>(null);
 
@@ -81,7 +85,7 @@ export default function ChatPanel(p: Props) {
     return out;
   }, [p.messages, p.events, p.hasOlder]);
 
-  useEffect(() => { setReplyTo(null); setMode("mensagem"); setAtBottom(true); }, [c.id]);
+  useEffect(() => { setReplyTo(null); setMode("mensagem"); setAtBottom(true); setFile(null); }, [c.id]);
 
   // Keeps the reading position when older messages are added on top; follows new ones only at the bottom.
   const lastId = p.messages[p.messages.length - 1]?.id;
@@ -100,10 +104,12 @@ export default function ChatPanel(p: Props) {
 
   const submit = async () => {
     const text = p.draft.trim();
-    if (!text || p.busy) return;
-    const ok = mode === "nota" ? await p.onNote(text) : await p.onSend(text, replyTo);
+    const attached = mode === "mensagem" ? file : null;
+    if ((!text && !attached) || p.busy) return;
+    const ok = mode === "nota" ? await p.onNote(text) : await p.onSend(text, replyTo, attached);
     if (ok) {
       p.onDraft("");
+      setFile(null);
       setReplyTo(null);
       setAtBottom(true);
       requestAnimationFrame(() => { if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; });
@@ -207,10 +213,36 @@ export default function ChatPanel(p: Props) {
             <button type="button" aria-label="Cancelar resposta" onClick={() => setReplyTo(null)}><X className="h-4 w-4 text-muted-foreground" /></button>
           </div>
         )}
+        {file && mode === "mensagem" && (
+          <div className="mb-2 flex items-center gap-2 rounded-md border bg-muted/60 px-2 py-1.5 text-xs">
+            <Paperclip className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1 truncate"><span className="font-medium">{file.name}</span> <span className="text-muted-foreground">· {fileSizeLabel(file.size)}</span></span>
+            <button type="button" aria-label="Remover arquivo" disabled={p.busy} onClick={() => setFile(null)}><X className="h-4 w-4 text-muted-foreground" /></button>
+          </div>
+        )}
         <div className="flex items-end gap-2">
+          {mode === "mensagem" && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                className="hidden"
+                aria-label="Escolher arquivo"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] ?? null;
+                  e.target.value = "";
+                  if (chosen && chosen.size > MAX_UPLOAD_BYTES) { toast.error("O arquivo passa do limite de 20 MB."); return; }
+                  setFile(chosen);
+                }}
+              />
+              <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label="Anexar arquivo" disabled={p.busy} onClick={() => picker.current?.click()}>
+                <Paperclip className="h-4 w-4" />
+              </Button>
+            </>
+          )}
           <Textarea
             aria-label={mode === "nota" ? "Nota interna" : "Mensagem"}
-            placeholder={mode === "nota" ? "Nota só para a equipe, não vai ao contato" : "Escreva uma mensagem"}
+            placeholder={mode === "nota" ? "Nota só para a equipe, não vai ao contato" : file ? "Legenda (opcional)" : "Escreva uma mensagem"}
             value={p.draft}
             maxLength={4000}
             rows={2}
@@ -219,7 +251,7 @@ export default function ChatPanel(p: Props) {
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
             className={cn("max-h-40 min-h-[2.75rem] flex-1 resize-none", mode === "nota" && "border-[hsl(var(--stage-color)/0.5)] bg-[hsl(var(--stage-color)/0.08)]")}
           />
-          <Button onClick={() => void submit()} disabled={p.busy || !p.draft.trim()} className="h-11 shrink-0">
+          <Button onClick={() => void submit()} disabled={p.busy || (!p.draft.trim() && !(file && mode === "mensagem"))} className="h-11 shrink-0">
             {p.busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : mode === "nota" ? <StickyNote className="h-4 w-4" /> : <Send className="h-4 w-4" />}
             {mode === "nota" ? "Salvar nota" : "Enviar"}
           </Button>

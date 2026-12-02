@@ -1,0 +1,2 @@
+ALTER TABLE public.ariiatalk_mensagens ADD COLUMN IF NOT EXISTS anexo_chave text;
+COMMENT ON COLUMN public.ariiatalk_mensagens.anexo_chave IS 'Caminho do arquivo no MinIO do servidor (o arquivo nunca fica no Supabase).';

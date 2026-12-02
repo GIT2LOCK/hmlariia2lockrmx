@@ -1,8 +1,9 @@
-import { AlertCircle, Check, CheckCheck, Clock, Flag, Paperclip, RotateCw, StickyNote } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Clock, Flag, RotateCw, StickyNote } from "lucide-react";
 import { cn } from "@/lib/utils";
 import MessageActions from "./MessageActions";
+import MessageAttachment from "./MessageAttachment";
 import { canEditMessage } from "../../../supabase/functions/_shared/ariiatalkMessageActions";
-import { attachmentLabel, canRetryMessage } from "../../../supabase/functions/_shared/ariiatalkLifecycle";
+import { canRetryMessage } from "../../../supabase/functions/_shared/ariiatalkLifecycle";
 import type { Message } from "@/lib/ariiatalk/types";
 
 type Props = {
@@ -89,12 +90,7 @@ export default function MessageItem({ message: m, userId, isGroup, highlighted, 
             <span className="line-clamp-2 text-muted-foreground">{m.resposta_snapshot.conteudo}</span>
           </button>
         )}
-        {m.anexo_tipo && (
-          <p className="flex items-center gap-1.5 rounded border border-dashed bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
-            <Paperclip className="h-3.5 w-3.5 shrink-0" />
-            <span className="break-all">{attachmentLabel(m.anexo_tipo, m.anexo_nome)}</span>
-          </p>
-        )}
+        {m.anexo_tipo && <MessageAttachment message={m} />}
         {m.conteudo && <p className={cn("whitespace-pre-wrap break-words", m.anexo_tipo && "mt-1.5")}>{m.conteudo}</p>}
         <p className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
           {m.editada_em && <span>editada ·</span>}

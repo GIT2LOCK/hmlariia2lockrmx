@@ -207,3 +207,146 @@ Deno.test("abrir a conversa marca como lida só para quem abriu e preserva a fav
   assert(mine.lido_em && mine.favorita === true);
   assertEquals(other.lido_em, null);
 });
+
+// ---- Files kept in the server's MinIO ----
+const MINIO = { MINIO_ENDPOINT: "https://s3.teste.com.br", MINIO_BUCKET: "evolution", MINIO_ACCESS_KEY: "chave", MINIO_SECRET_KEY: "segredo" };
+async function withMinio<T>(run: () => Promise<T>): Promise<T> {
+  for (const [k, v] of Object.entries(MINIO)) Deno.env.set(k, v);
+  try { return await run(); } finally { for (const k of Object.keys(MINIO)) Deno.env.delete(k); }
+}
+/** Pretend MinIO (answers the size check) and pretend WhatsApp, recording every call with its method. */
+function services(fileSize: number | null, wa: () => Response = accepted("M1")) {
+  const calls: Array<{ url: string; method: string; body: any }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: any, init?: any) => {
+    const url = String(input);
+    const isMinio = url.startsWith(MINIO.MINIO_ENDPOINT);
+    calls.push({ url, method: init?.method ?? "GET", body: !isMinio && init?.body ? JSON.parse(init.body) : null });
+    if (isMinio) return Promise.resolve(fileSize === null ? new Response(null, { status: 404 }) : new Response(null, { status: 200, headers: { "content-length": String(fileSize) } }));
+    return Promise.resolve(wa());
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = original; } };
+}
+const FILE_KEY = `ariiatalk/envios/${CONVERSATION}/u-1/foto.jpg`;
+const fileBody = (extra: Record<string, unknown> = {}) => ({ action: "send", conversa_id: CONVERSATION, texto: "Segue a foto", anexo: { chave: FILE_KEY, nome: "foto.jpg", mime: "image/jpeg" }, ...extra });
+
+Deno.test("anexo: sem MinIO configurado nada é enviado nem guardado", async () => {
+  const db = db0();
+  const s = services(1000);
+  try {
+    assertEquals((await act(db, fileBody())).body.error, "media_not_configured");
+    assertEquals((await act(db, { action: "upload_url", conversa_id: CONVERSATION, nome: "foto.jpg", mime: "image/jpeg", tamanho: 1000 })).body.error, "media_not_configured");
+    assertEquals([db.tables.ariiatalk_mensagens.length, s.calls.length], [0, 0]);
+  } finally { s.restore(); }
+});
+
+Deno.test("anexo: o endereço de envio aponta para a pasta da própria conversa no MinIO, com limite de 20 MB", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    const ok = await act(db, { action: "upload_url", conversa_id: CONVERSATION, nome: "Foto da loja.jpg", mime: "image/jpeg", tamanho: 1000 });
+    assertEquals(ok.status, 200);
+    assert(ok.body.chave.startsWith(`ariiatalk/envios/${CONVERSATION}/`) && ok.body.chave.endsWith("/Foto_da_loja.jpg"));
+    assert(ok.body.url.startsWith(`https://s3.teste.com.br/evolution/ariiatalk/envios/${CONVERSATION}/`) && ok.body.url.includes("X-Amz-Signature="));
+    assert(!ok.body.url.includes("segredo"));
+    assertEquals((await act(db, { action: "upload_url", conversa_id: CONVERSATION, nome: "v.mp4", mime: "video/mp4", tamanho: 20 * 1024 * 1024 + 1 })).body.error, "file_too_large");
+    assertEquals((await act(db, { action: "upload_url", conversa_id: "99999999-9999-4999-8999-999999999999", nome: "a.jpg", mime: "image/jpeg", tamanho: 10 })).status, 404);
+  });
+});
+
+Deno.test("anexo: o WhatsApp recebe o endereço do arquivo e a legenda assinada; o arquivo não passa pelo servidor", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    const s = services(2048);
+    try {
+      const result = await act(db, fileBody());
+      assertEquals(result.status, 200);
+      assertEquals(s.calls.map((c) => c.method), ["HEAD", "POST"], "só a conferência de tamanho e o pedido ao WhatsApp");
+      const sent = s.calls[1];
+      assert(sent.url.endsWith("/message/sendMedia/suporte"));
+      assertEquals([sent.body.mediatype, sent.body.caption, sent.body.fileName, sent.body.mimetype], ["image", "Ana:\n\nSegue a foto", "foto.jpg", "image/jpeg"]);
+      assert(sent.body.media.startsWith(`https://s3.teste.com.br/evolution/${FILE_KEY}?`));
+      const [message] = db.tables.ariiatalk_mensagens;
+      assertEquals([message.tipo, message.anexo_tipo, message.anexo_chave, message.anexo_tamanho, message.conteudo, message.status], ["anexo", "foto", FILE_KEY, 2048, "Segue a foto", "enviada"]);
+      assertEquals(result.body.message.anexo_chave, undefined, "a tela não recebe o caminho guardado");
+      assert(result.body.message.anexo_url.startsWith("https://s3.teste.com.br/evolution/"));
+    } finally { s.restore(); }
+  });
+});
+
+Deno.test("anexo sem legenda: vai sem texto e sem assinatura, e a lista mostra o aviso de anexo", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    const s = services(500);
+    try {
+      assertEquals((await act(db, fileBody({ texto: "" }))).status, 200);
+      assertEquals("caption" in s.calls[1].body, false);
+      assertEquals(db.tables.ariiatalk_mensagens[0].conteudo, null);
+      assertEquals(db.tables.ariiatalk_conversas[0].ultima_mensagem, "Anexo enviado (foto): foto.jpg");
+    } finally { s.restore(); }
+  });
+});
+
+Deno.test("anexo: arquivo de outra conversa, ausente ou acima de 20 MB não é enviado", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    let s = services(1000);
+    try {
+      const other = await act(db, fileBody({ anexo: { chave: "ariiatalk/envios/44444444-4444-4444-8444-444444444444/u/foto.jpg", nome: "foto.jpg", mime: "image/jpeg" } }));
+      assertEquals(other.body.error, "invalid_file");
+      assertEquals((await act(db, fileBody({ anexo: { chave: "inst-1/x/imageMessage/recebida.jpg", nome: "a.jpg", mime: "image/jpeg" } }))).body.error, "invalid_file");
+      assertEquals(s.calls.length, 0);
+    } finally { s.restore(); }
+    s = services(null);
+    try { assertEquals((await act(db, fileBody())).body.error, "file_not_uploaded"); } finally { s.restore(); }
+    s = services(20 * 1024 * 1024 + 1);
+    try {
+      assertEquals((await act(db, fileBody())).body.error, "file_too_large");
+      assertEquals(s.calls.filter((c) => c.method === "POST").length, 0);
+    } finally { s.restore(); }
+    assertEquals(db.tables.ariiatalk_mensagens.length, 0);
+  });
+});
+
+Deno.test("anexo com falha: nova tentativa reenvia o mesmo arquivo, sem novo upload", async () => {
+  await withMinio(async () => {
+    const db = db0();
+    let s = services(500, () => new Response("erro", { status: 500 }));
+    try { assertEquals((await act(db, fileBody())).status, 502); } finally { s.restore(); }
+    const [message] = db.tables.ariiatalk_mensagens;
+    assertEquals([message.status, message.tentativas], ["erro", 1]);
+    s = services(500);
+    try {
+      assertEquals((await act(db, { action: "retry", conversa_id: CONVERSATION, mensagem_id: message.id })).status, 200);
+      assertEquals(s.calls.map((c) => c.method), ["POST"]);
+      assert(s.calls[0].body.media.includes(FILE_KEY));
+      assertEquals([message.status, message.tentativas], ["enviada", 2]);
+    } finally { s.restore(); }
+  });
+});
+
+Deno.test("histórico: arquivo vem com endereço temporário direto do MinIO; sem MinIO ou sem caminho, vem sem endereço", async () => {
+  const stored = (id: string, extra: Record<string, unknown>) => ({
+    id, conversa_id: CONVERSATION, instancia_id: INSTANCE, direcao: "entrada", tipo: "anexo", conteudo: null, status: "recebida", tentativas: 0,
+    anexo_tipo: "foto", anexo_nome: null, anexo_mime: "image/jpeg", criado_em: minutesAgo(3), ...extra,
+  });
+  const rows = [
+    stored("55555555-5555-4555-8555-555555555551", { anexo_chave: "inst-1/x/imageMessage/A.jpeg" }),
+    stored("55555555-5555-4555-8555-555555555552", { anexo_chave: null, criado_em: minutesAgo(2) }),
+    stored("55555555-5555-4555-8555-555555555553", { anexo_tipo: "documento", anexo_nome: "nota fiscal.pdf", anexo_chave: "inst-1/x/documentMessage/B.pdf", criado_em: minutesAgo(1) }),
+  ];
+  const semMinio = await act(db0({}, rows.map((r) => ({ ...r }))), { action: "history", conversa_id: CONVERSATION });
+  assertEquals(semMinio.body.messages.map((m: any) => [m.anexo_url, m.anexo_chave]), [[null, undefined], [null, undefined], [null, undefined]]);
+  await withMinio(async () => {
+    const first = await act(db0({}, rows.map((r) => ({ ...r }))), { action: "history", conversa_id: CONVERSATION });
+    const [photo, missing, doc] = first.body.messages;
+    assert(photo.anexo_url.startsWith("https://s3.teste.com.br/evolution/inst-1/x/imageMessage/A.jpeg?"));
+    assertEquals(missing.anexo_url, null);
+    assert(decodeURIComponent(doc.anexo_url).includes('attachment; filename="nota_fiscal.pdf"'));
+    assertEquals(photo.anexo_chave, undefined);
+    const again = await act(db0({}, rows.map((r) => ({ ...r }))), { action: "history", conversa_id: CONVERSATION });
+    assertEquals(again.body.messages[0].anexo_url, photo.anexo_url, "o mesmo endereço na mesma hora: o navegador reaproveita a cópia");
+    const renewed = await act(db0({}, rows.map((r) => ({ ...r }))), { action: "media_url", conversa_id: CONVERSATION, mensagem_id: rows[0].id });
+    assert(renewed.body.url.startsWith("https://s3.teste.com.br/evolution/inst-1/x/imageMessage/A.jpeg?"));
+    assertEquals((await act(db0({}, rows.map((r) => ({ ...r }))), { action: "media_url", conversa_id: CONVERSATION, mensagem_id: rows[1].id })).status, 404);
+  });
+});
