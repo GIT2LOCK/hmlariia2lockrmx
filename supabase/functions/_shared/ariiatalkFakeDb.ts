@@ -115,8 +115,57 @@ export function createFakeDb(seed: Tables, options: Options = {}) {
     }
   }
 
+  // Pretend private Storage: files in memory, with the same answers the real one gives.
+  const files = new Map<string, { bytes: Uint8Array; contentType: string }>();
+  const storageLog: string[] = [];
+  let storageDown = false;
+  const down = { data: null, error: { message: "storage unavailable", statusCode: "503" } };
+  const storage = {
+    from(bucket: string) {
+      const address = (path: string) => `https://storage.test/object/sign/${bucket}/${path}?token=t${storageLog.length}`;
+      return {
+        upload(path: string, body: Uint8Array, opts: { contentType?: string; upsert?: boolean } = {}) {
+          storageLog.push(`upload:${path}`);
+          if (storageDown) return Promise.resolve(down);
+          if (files.has(path) && !opts.upsert) return Promise.resolve({ data: null, error: { message: "The resource already exists", statusCode: "409" } });
+          files.set(path, { bytes: body, contentType: opts.contentType ?? "application/octet-stream" });
+          return Promise.resolve({ data: { path }, error: null });
+        },
+        createSignedUrl(path: string) {
+          storageLog.push(`sign:${path}`);
+          if (storageDown) return Promise.resolve(down);
+          return Promise.resolve(files.has(path) ? { data: { signedUrl: address(path) }, error: null } : { data: null, error: { message: "Object not found", statusCode: "404" } });
+        },
+        createSignedUrls(paths: string[]) {
+          storageLog.push(`sign-many:${paths.length}`);
+          if (storageDown) return Promise.resolve(down);
+          return Promise.resolve({ data: paths.map((path) => ({ path, signedUrl: files.has(path) ? address(path) : null, error: files.has(path) ? null : "not found" })), error: null });
+        },
+        createSignedUploadUrl(path: string) {
+          storageLog.push(`sign-upload:${path}`);
+          if (storageDown) return Promise.resolve(down);
+          return Promise.resolve({ data: { path, token: `up:${path}`, signedUrl: address(path) }, error: null });
+        },
+        list(folder: string, opts: { search?: string } = {}) {
+          storageLog.push(`list:${folder}`);
+          if (storageDown) return Promise.resolve(down);
+          const found = [...files.entries()].filter(([path]) => path.startsWith(`${folder}/`) && !path.slice(folder.length + 1).includes("/"))
+            .map(([path, file]) => ({ name: path.slice(folder.length + 1), metadata: { size: file.bytes.length, mimetype: file.contentType } }))
+            .filter((f) => !opts.search || f.name.includes(opts.search));
+          return Promise.resolve({ data: found, error: null });
+        },
+      };
+    },
+  };
+
   return {
     tables,
+    storage,
+    /** Files in the pretend Storage, by path. */
+    files,
+    /** Every Storage call made, as "operation:path". */
+    storageLog,
+    setStorageDown(value: boolean) { storageDown = value; },
     /** Every database call made, as "operation:table". */
     log,
     /** Makes the next call of this kind fail once, like a database outage. */

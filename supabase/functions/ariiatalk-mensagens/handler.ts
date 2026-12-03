@@ -1,15 +1,16 @@
 import { z } from "npm:zod@3.25.76";
 import { normalizeSignature, outgoingText } from "../_shared/ariiatalkSignature.ts";
 import { MESSAGE_PAGE, canRetryMessage, pageWithCursor, sentAttachmentLabel, sentConversationUpdate } from "../_shared/ariiatalkLifecycle.ts";
-import { SEND_EXPIRES_S, UPLOAD_EXPIRES_S, evolutionMediaRequest, isSafeKey, isUploadKeyOf, mediaKind, presignUrl, safeFileName, uploadKey, uploadProblem } from "../_shared/ariiatalkMedia.ts";
+import { SEND_EXPIRES_S, VIEW_EXPIRES_S, evolutionMediaRequest, isUploadKeyOf, mediaKind, publicAttachment, safeFileName, uploadKey, uploadProblem, uploadThumbKey } from "../_shared/ariiatalkMedia.ts";
+import { importAttachment, signedUpload, signedUrl, signedUrls, storedSize } from "../_shared/ariiatalkMediaStore.ts";
 import { buildQuoted, quoteSnapshot } from "../_shared/ariiatalkMessageActions.ts";
 import { sendFailureCode } from "../_shared/ariiatalkEvolution.ts";
-import { json, zUuid, logFailure, logEvent, evolutionConfig, mediaConfig, withMediaUrl, type Db } from "../_shared/ariiatalkCore.ts";
+import { json, zUuid, logFailure, logEvent, evolutionConfig, type Db } from "../_shared/ariiatalkCore.ts";
 import { annotateMessage, editMessage } from "./messageActions.ts";
 
 const SCOPE = "ariiatalk-mensagens";
 // Only the fields the chat renders: no raw provider payloads.
-const FIELDS = "id, conversa_id, evolution_message_id, direcao, tipo, conteudo, anexo_tipo, anexo_nome, anexo_mime, anexo_tamanho, anexo_chave, status, tentativas, erro_codigo, enviado_por, autor_nome, remetente_nome, remetente_jid, resposta_mensagem_id, resposta_snapshot, editada_em, enviada_em, criado_em";
+const FIELDS = "id, conversa_id, evolution_message_id, direcao, tipo, conteudo, anexo_tipo, anexo_nome, anexo_mime, anexo_tamanho, anexo_chave, anexo_estado, anexo_miniatura, status, tentativas, erro_codigo, enviado_por, autor_nome, remetente_nome, remetente_jid, resposta_mensagem_id, resposta_snapshot, editada_em, enviada_em, criado_em";
 export type Caller = { id: number; nome?: string | null };
 
 const zCursor = z.object({ em: z.string().max(40).refine((v) => !Number.isNaN(Date.parse(v))), id: zUuid });
@@ -40,10 +41,10 @@ async function deliver(db: Db, caller: Caller, message: any) {
     const { data: marked } = await db.from("ariiatalk_mensagens").update(failed).eq("id", message.id).eq("status", "pendente").select("id");
     if (!marked?.length) {
       const { data: current } = await db.from("ariiatalk_mensagens").select(FIELDS).eq("id", message.id).maybeSingle();
-      if (current && current.status !== "erro" && current.status !== "pendente") return json({ success: true, message: await withMediaUrl({ ...message, ...current }) });
+      if (current && current.status !== "erro" && current.status !== "pendente") return json({ success: true, message: publicAttachment({ ...message, ...current }) });
     }
     logFailure(SCOPE, code, { ref: message.id });
-    return json({ error: code, message: await withMediaUrl({ ...message, ...failed }) }, status);
+    return json({ error: code, message: publicAttachment({ ...message, ...failed }) }, status);
   };
   if (!instanceName) return await fail("conversation_instance_not_found", 404);
   if (!evo) return await fail("evolution_secrets_not_configured", 503);
@@ -61,10 +62,9 @@ async function deliver(db: Db, caller: Caller, message: any) {
     path: "sendText", body: { number, text: message.texto_whatsapp, ...(quoted ? { quoted } : {}) },
   };
   if (message.anexo_chave) {
-    // Evolution fetches the file straight from MinIO with a temporary address: the file never passes through here.
-    const media = mediaConfig();
-    if (!media || !isSafeKey(message.anexo_chave)) return await fail("media_not_configured", 503);
-    const url = await presignUrl(media, { key: message.anexo_chave, method: "GET", expires: SEND_EXPIRES_S });
+    // Evolution fetches the file from Storage with a temporary address, once: the file never passes through here.
+    const url = await signedUrl(db, message.anexo_chave, SEND_EXPIRES_S);
+    if (!url) return await fail("media_unreachable", 502);
     request = evolutionMediaRequest({ number, url, mime: message.anexo_mime, name: message.anexo_nome, caption: message.texto_whatsapp, quoted });
   }
 
@@ -108,7 +108,7 @@ async function deliver(db: Db, caller: Caller, message: any) {
   if ("responsavel_id" in update) await logEvent(db, conversation.id, "responsavel", caller.id, { de: null, para: caller.id, para_nome: caller.nome ?? null });
   await db.from("ariiatalk_leituras").upsert({ conversa_id: conversation.id, usuario_id: caller.id, lido_em: sentAt }, { onConflict: "conversa_id,usuario_id" });
 
-  return json({ success: true, message: await withMediaUrl({ ...message, ...sent, evolution_message_id: key?.id ?? message.evolution_message_id ?? null }) });
+  return json({ success: true, message: publicAttachment({ ...message, ...sent, evolution_message_id: key?.id ?? message.evolution_message_id ?? null }) });
 }
 
 /** Every action of the function, after the caller was checked. The database client is passed in so the rules can be tested. */
@@ -156,9 +156,8 @@ export async function handleMessages(db: Db, caller: Caller, body: any): Promise
       if (readError?.code === "23503") return json({ error: "conversation_not_found" }, 404);
       eventos = (events ?? []).reverse();
     }
-    // Files get a temporary address straight to MinIO, signed here without any request.
-    const media = mediaConfig();
-    const rows = await Promise.all(page.rows.reverse().map((m: any) => withMediaUrl(m, media)));
+    // Only the description of each file goes with the history: no address is created until someone asks for the file.
+    const rows = page.rows.reverse().map((m: any) => publicAttachment(m));
     return json({ messages: await withAnnotations(db, rows), next_cursor: page.next_cursor, eventos });
   }
 
@@ -173,7 +172,7 @@ export async function handleMessages(db: Db, caller: Caller, body: any): Promise
       conteudo: parsed.data.texto, status: "enviada", enviado_por: caller.id, autor_nome: caller.nome ?? null,
     }).select(FIELDS).single();
     if (error) { logFailure(SCOPE, "note_save_failed", error); return json({ error: "note_save_failed" }, 500); }
-    return json({ success: true, message: { ...(await withMediaUrl(data)), anotacoes: [] } });
+    return json({ success: true, message: { ...publicAttachment(data), anotacoes: [] } });
   }
 
   if (action === "retry") {
@@ -193,60 +192,83 @@ export async function handleMessages(db: Db, caller: Caller, body: any): Promise
     return await deliver(db, caller, message);
   }
 
-  // A fresh temporary address for one stored file (the one sent with the history expires after a while).
+  // Addresses of the small previews of the photos and videos on screen: one request for all of them.
+  if (action === "thumb_urls") {
+    const parsed = z.object({ conversa_id: zUuid, mensagem_ids: z.array(zUuid).min(1).max(MESSAGE_PAGE) }).safeParse(body);
+    if (!parsed.success) return json({ error: "invalid_request" }, 400);
+    const { data, error } = await db.from("ariiatalk_mensagens").select("id, anexo_miniatura")
+      .eq("conversa_id", parsed.data.conversa_id).in("id", parsed.data.mensagem_ids).not("anexo_miniatura", "is", null);
+    if (error) { logFailure(SCOPE, "thumb_query_failed", error); return json({ error: "media_unreachable" }, 502); }
+    const byPath = await signedUrls(db, (data ?? []).map((m: any) => m.anexo_miniatura), VIEW_EXPIRES_S);
+    const urls: Record<string, string> = {};
+    for (const m of data ?? []) if (byPath[m.anexo_miniatura]) urls[m.id] = byPath[m.anexo_miniatura];
+    return json({ urls, validade_s: VIEW_EXPIRES_S });
+  }
+
+  // The address of one file, only when the attendant asks for it. A received file that is not stored yet
+  // (the arrival was interrupted or failed) is stored now, once.
   if (action === "media_url") {
     const parsed = z.object({ conversa_id: zUuid, mensagem_id: zUuid }).safeParse(body);
     if (!parsed.success) return json({ error: "invalid_request" }, 400);
-    const media = mediaConfig();
-    if (!media) return json({ error: "media_not_configured" }, 503);
-    const { data: message } = await db.from("ariiatalk_mensagens").select("id, anexo_tipo, anexo_nome, anexo_mime, anexo_chave")
+    const read = () => db.from("ariiatalk_mensagens").select("id, anexo_tipo, anexo_nome, anexo_mime, anexo_chave, anexo_estado")
       .eq("id", parsed.data.mensagem_id).eq("conversa_id", parsed.data.conversa_id).maybeSingle();
-    if (!message?.anexo_chave) return json({ error: "media_not_found" }, 404);
-    return json({ url: (await withMediaUrl(message, media)).anexo_url });
+    let { data: message } = await read();
+    if (!message?.anexo_tipo) return json({ error: "media_not_found" }, 404);
+    if (!message.anexo_chave) {
+      if (!message.anexo_estado) return json({ error: "media_not_found" }, 404);
+      const { data: conversation } = await db.from("ariiatalk_conversas").select("id, ariiatalk_instancias(evolution_instance_name)")
+        .eq("id", parsed.data.conversa_id).maybeSingle();
+      const instanceData = conversation?.ariiatalk_instancias as any;
+      const result = await importAttachment(db, message.id, (Array.isArray(instanceData) ? instanceData[0] : instanceData)?.evolution_instance_name);
+      if (result === "grande") return json({ error: "media_too_large" }, 413);
+      if (result === "ocupado") return json({ error: "media_processing" }, 409);
+      if (result === "falha") return json({ error: "media_import_failed" }, 502);
+      ({ data: message } = await read());
+      if (!message?.anexo_chave) return json({ error: "media_import_failed" }, 502);
+    }
+    const url = await signedUrl(db, message.anexo_chave, VIEW_EXPIRES_S);
+    if (!url) return json({ error: "media_unreachable" }, 502);
+    return json({ url, validade_s: VIEW_EXPIRES_S, mime: message.anexo_mime ?? null });
   }
 
-  // Where the browser uploads a file to be sent: directly to MinIO, inside this conversation's folder.
+  // Where the browser uploads a file to be sent: directly to Storage, inside this conversation's folder.
   if (action === "upload_url") {
-    const parsed = z.object({ conversa_id: zUuid, nome: z.string().trim().min(1).max(200), mime: z.string().trim().max(100), tamanho: z.number() }).safeParse(body);
+    const parsed = z.object({ conversa_id: zUuid, nome: z.string().trim().min(1).max(200), mime: z.string().trim().max(100), tamanho: z.number(), miniatura: z.boolean().default(false) }).safeParse(body);
     if (!parsed.success) return json({ error: "invalid_file" }, 400);
     const problem = uploadProblem(parsed.data.tamanho, parsed.data.mime);
     if (problem) return json({ error: problem }, 400);
-    const media = mediaConfig();
-    if (!media) return json({ error: "media_not_configured" }, 503);
     const { data: conversation } = await db.from("ariiatalk_conversas").select("id").eq("id", parsed.data.conversa_id).maybeSingle();
     if (!conversation) return json({ error: "conversation_not_found" }, 404);
     const chave = uploadKey(conversation.id, crypto.randomUUID(), parsed.data.nome);
-    return json({ chave, url: await presignUrl(media, { key: chave, method: "PUT", expires: UPLOAD_EXPIRES_S }) });
+    const [file, thumb] = await Promise.all([signedUpload(db, chave), parsed.data.miniatura ? signedUpload(db, uploadThumbKey(chave)) : null]);
+    if (!file) return json({ error: "media_unreachable" }, 502);
+    return json({ ...file, miniatura: thumb });
   }
 
   if (action !== "send") return json({ error: "unknown_action" }, 400);
 
-  const zFile = z.object({ chave: z.string().max(600), nome: z.string().trim().min(1).max(200), mime: z.string().trim().max(100) });
+  const zFile = z.object({ chave: z.string().max(600), nome: z.string().trim().min(1).max(200), mime: z.string().trim().max(100), miniatura: z.boolean().default(false) });
   const parsed = z.object({ conversa_id: zUuid, texto: z.string().trim().max(4000).default(""), resposta_mensagem_id: zUuid.nullish(), anexo: zFile.nullish() })
     .refine((v) => v.texto.length > 0 || !!v.anexo).safeParse(body);
   if (!parsed.success) return json({ error: "invalid_message" }, 400);
   const { conversa_id, texto, resposta_mensagem_id, anexo } = parsed.data;
 
-  // The file must already be in MinIO, in this conversation's folder, within the size limit.
-  // Asking MinIO for its size is a tiny request: the file itself is not transferred.
-  let file: { anexo_chave: string; anexo_nome: string; anexo_mime: string; anexo_tipo: string; anexo_tamanho: number } | null = null;
+  // The file must already be in Storage, in this conversation's folder, within the size limit.
+  // Asking Storage for its size transfers nothing.
+  let file: Record<string, unknown> | null = null;
   if (anexo) {
-    const media = mediaConfig();
-    if (!media) return json({ error: "media_not_configured" }, 503);
     if (!isUploadKeyOf(anexo.chave, conversa_id)) return json({ error: "invalid_file" }, 400);
-    let size = NaN;
-    try {
-      const head = await fetch(await presignUrl(media, { key: anexo.chave, method: "HEAD", expires: 60 }), { method: "HEAD", signal: AbortSignal.timeout(8000) });
-      if (head.status === 404) return json({ error: "file_not_uploaded" }, 400);
-      if (!head.ok) { logFailure(SCOPE, `media_check_failed_${head.status}`); return json({ error: "media_unreachable" }, 502); }
-      size = Number(head.headers.get("content-length"));
-    } catch {
-      logFailure(SCOPE, "media_unreachable");
-      return json({ error: "media_unreachable" }, 502);
-    }
+    const size = await storedSize(db, anexo.chave);
+    if (size === undefined) return json({ error: "media_unreachable" }, 502);
+    if (size === null) return json({ error: "file_not_uploaded" }, 400);
     const problem = uploadProblem(size, anexo.mime);
     if (problem) return json({ error: problem }, 400);
-    file = { anexo_chave: anexo.chave, anexo_nome: safeFileName(anexo.nome), anexo_mime: anexo.mime, anexo_tipo: mediaKind(anexo.mime), anexo_tamanho: size };
+    const kind = mediaKind(anexo.mime);
+    file = {
+      anexo_chave: anexo.chave, anexo_nome: safeFileName(anexo.nome), anexo_mime: anexo.mime, anexo_tipo: kind, anexo_tamanho: size,
+      anexo_estado: "guardado", anexo_estado_em: new Date().toISOString(),
+      anexo_miniatura: anexo.miniatura && (kind === "foto" || kind === "vídeo") ? uploadThumbKey(anexo.chave) : null,
+    };
   }
 
   const { data: conversation, error: conversationError } = await db.from("ariiatalk_conversas")

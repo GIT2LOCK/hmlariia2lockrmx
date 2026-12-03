@@ -2,8 +2,9 @@ import { matchesOutboundEcho } from "../_shared/ariiatalkSignature.ts";
 import { quotedContext, editedContent, cleanEditedText } from "../_shared/ariiatalkWebhookActions.ts";
 import { attachmentLabel, incomingConversationUpdate } from "../_shared/ariiatalkLifecycle.ts";
 import { connectionStatus, deliveryStatusChange, parseMessage } from "../_shared/ariiatalkWebhookParse.ts";
-import { json, logFailure, logEvent, evolutionConfig, mediaConfig, type Db } from "../_shared/ariiatalkCore.ts";
-import { objectKeyFromUrl } from "../_shared/ariiatalkMedia.ts";
+import { json, logFailure, logEvent, evolutionConfig, type Db } from "../_shared/ariiatalkCore.ts";
+import { receivedInfo, receivedThumbKey } from "../_shared/ariiatalkMedia.ts";
+import { importAttachment, storeOnce } from "../_shared/ariiatalkMediaStore.ts";
 import { WEBHOOK_TOKEN_HEADER, phoneFromJid, resolveRemoteJid, safeEqual } from "../_shared/ariiatalkEvolution.ts";
 import { createTtlCache } from "../_shared/ariiatalkSync.ts";
 
@@ -41,7 +42,9 @@ async function groupSubject(instanceName: string, groupJid: string): Promise<str
 }
 
 /** One webhook delivery from Evolution. The database client is passed in so the rules can be tested without a real database. */
-export async function handleWebhook(req: Request, db: Db): Promise<Response> {
+/** `defer` receives the file storing that may finish after the answer; without it the answer waits for it. */
+export async function handleWebhook(req: Request, db: Db, defer?: (work: Promise<unknown>) => void): Promise<Response> {
+  const background: Promise<unknown>[] = [];
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   // Called by Evolution, not by a signed-in user: the shared secret is the caller check.
@@ -160,10 +163,6 @@ export async function handleWebhook(req: Request, db: Db): Promise<Response> {
         }
       }
 
-      // Evolution stores the file in the server's MinIO and announces where: only that path is kept.
-      const media = mediaConfig();
-      const mediaKey = parsed.anexo && media ? objectKeyFromUrl(item?.message?.mediaUrl ?? item?.mediaUrl, media.bucket) : null;
-
       // The echo of a file sent from Ariia attaches to its pending row instead of becoming a second message.
       if (fromMe && conversation && messageId && parsed.tipo === "anexo") {
         const { data: pendingFile, error: pendingFileError } = await db.from("ariiatalk_mensagens").select("id")
@@ -213,19 +212,29 @@ export async function handleWebhook(req: Request, db: Db): Promise<Response> {
         }
       }
 
-      const { error: insertError } = await db.from("ariiatalk_mensagens").insert({
+      // The small preview WhatsApp sends with photos and videos is stored as a file (a few KB), never in the database.
+      const fileInfo = parsed.anexo ? receivedInfo(item?.message) : null;
+      let thumbKey: string | null = null;
+      if (fileInfo?.thumb && messageId && (parsed.anexo?.tipo === "foto" || parsed.anexo?.tipo === "vídeo")) {
+        const candidate = receivedThumbKey(fileInfo.hash ?? `${instance.id}-${messageId}`);
+        if (await storeOnce(db, candidate, fileInfo.thumb, "image/jpeg")) thumbKey = candidate;
+      }
+
+      const { data: inserted, error: insertError } = await db.from("ariiatalk_mensagens").insert({
         conversa_id: conversationId, instancia_id: instance.id, evolution_message_id: messageId, evolution_key: key,
         direcao: direction, tipo: parsed.tipo, conteudo: parsed.conteudo,
         anexo_tipo: parsed.anexo?.tipo ?? null, anexo_nome: parsed.anexo?.nome ?? null,
         anexo_mime: parsed.anexo?.mime ?? null, anexo_tamanho: parsed.anexo?.tamanho ?? null,
-        anexo_chave: mediaKey,
+        anexo_estado: parsed.anexo && messageId ? "pendente" : null, anexo_hash: fileInfo?.hash ?? null, anexo_miniatura: thumbKey,
         status: fromMe ? "enviada" : "recebida", enviada_em: date,
         resposta_mensagem_id: quoteId, resposta_snapshot: snapshot,
         remetente_nome: isGroup && !fromMe ? senderName : null,
         remetente_jid: isGroup && !fromMe ? participantJid : null,
-      });
+      }).select("id").single();
       if (insertError?.code === "23505") { ignored++; continue; }
       if (insertError) { logFailure(SCOPE, "message_insert_failed", insertError); return json({ error: "message_insert_failed" }, 500); }
+      // The file itself is stored once, after the answer to WhatsApp, so a large file never delays the delivery.
+      if (parsed.anexo && messageId && inserted?.id) background.push(importAttachment(db, inserted.id, instanceName));
 
       // The conversation summary changes only after the message is stored, so a repeated event changes nothing.
       const currentName = String(conversation?.nome_contato ?? "").trim();
@@ -254,6 +263,8 @@ export async function handleWebhook(req: Request, db: Db): Promise<Response> {
       processed++;
     }
 
+    const pending = Promise.allSettled(background);
+    if (defer) defer(pending); else await pending;
     return json({ received: true, processed, ignored });
   } catch (error) {
     logFailure(SCOPE, "unhandled", error as { message?: unknown; code?: unknown });
