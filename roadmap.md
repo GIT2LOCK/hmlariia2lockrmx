@@ -112,10 +112,10 @@
 - [x] Auditoria: Evolution só é chamada pelo servidor, recebimento por webhook com segredo e sem mídia, duplicidade tratada, nenhum número cadastrado e nenhuma mensagem gravada ainda.
 - [ ] Aguardando o usuário: aprovar por onde os arquivos trafegam (serviço no servidor dele, sob demanda) e quem instala esse serviço.
 - [ ] Depois da aprovação: serviço de mídia sob demanda com cache, visualização na conversa, envio de anexos, fila de envio com novas tentativas progressivas sem duplicar.
-## AriiaTalk: arquivos pelo MinIO do servidor
-- [x] Guardar só o caminho do arquivo recebido; mostrar foto, vídeo, áudio e documento direto do MinIO.
-- [x] Anexar e enviar arquivo (até 20 MB) direto ao MinIO, com legenda opcional e nova tentativa.
-- [x] Testes com MinIO real local e WhatsApp simulado passaram; funções implantadas.
-- [x] Endereço, bucket e chaves do MinIO informados.
-- [x] Endereço público da API do MinIO (s3.2lock.app.br) configurado e testado: gravar, ler, apagar e CORS do app e da prévia.
-- [ ] Ligar o MinIO na Evolution (S3_ENABLED) no servidor do usuário e validar com mensagem real.
+## AriiaTalk: anexos privados no Supabase Storage
+- [x] Auditar histórico e anexos: não havia mensagens, números nem anexos cadastrados; nada removido.
+- [x] Bucket privado e metadados adicionais; importação única e miniaturas no recebimento.
+- [ ] Abertura sob demanda, URLs reutilizadas e cache de arquivos por atendente.
+- [ ] Testar imagens, vídeos, áudios, documentos e acessos de dois atendentes.
+- [ ] Implantar funções e verificar acesso, Storage e erros da prévia.
+- [ ] Validar mensagem real com número conectado e sessão de administrador (depende do usuário).

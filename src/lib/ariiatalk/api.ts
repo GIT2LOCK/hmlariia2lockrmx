@@ -29,9 +29,12 @@ export async function talk<T = Record<string, any>>(fn: Fn, body?: Record<string
 
 const MESSAGES: Record<string, string> = {
   forbidden: "Seu perfil não tem acesso ao AriiaTalk.",
-  media_not_configured: "O armazenamento de arquivos (MinIO) ainda não está configurado.",
+  media_not_configured: "O armazenamento de arquivos ainda não está configurado.",
   media_unreachable: "O armazenamento de arquivos não respondeu. Tente de novo.",
   media_not_found: "Este arquivo não está mais disponível.",
+  media_processing: "Este arquivo ainda está sendo preparado. Tente novamente em instantes.",
+  media_import_failed: "Não foi possível recuperar o arquivo do WhatsApp. Tente novamente.",
+  media_too_large: "Este anexo ultrapassa o limite de 20 MB.",
   file_too_large: "O arquivo passa do limite de 20 MB.",
   invalid_file: "Este arquivo não pode ser enviado.",
   file_not_uploaded: "O arquivo não chegou ao armazenamento. Tente de novo.",

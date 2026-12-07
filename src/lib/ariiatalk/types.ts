@@ -54,8 +54,9 @@ export type Message = {
   anexo_nome: string | null;
   anexo_mime?: string | null;
   anexo_tamanho?: number | null;
-  /** Temporary address straight to the server's MinIO; null when the file is not available. */
-  anexo_url?: string | null;
+  /** Availability only; addresses are requested separately on demand. */
+  anexo_estado?: string | null;
+  tem_miniatura?: boolean;
   status: string;
   tentativas: number;
   erro_codigo: string | null;

@@ -1,29 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_UPLOAD_BYTES, evolutionMediaRequest, isSafeKey, isUploadKeyOf, mediaConfigFrom, mediaKind, objectKeyFromUrl,
-  presignUrl, safeFileName, uploadKey, uploadProblem,
+  MAX_UPLOAD_BYTES, ATTACHMENTS_BUCKET, evolutionMediaRequest, isSafeKey, isUploadKeyOf, mediaKind,
+  publicAttachment, receivedKey, receivedInfo, importClaimable, safeFileName, uploadKey, uploadProblem,
 } from "../../supabase/functions/_shared/ariiatalkMedia";
 
-const env = (values: Record<string, string>) => (name: string) => values[name];
-const full = { MINIO_ENDPOINT: "https://s3.exemplo.com.br/", MINIO_BUCKET: "evolution", MINIO_ACCESS_KEY: "chave", MINIO_SECRET_KEY: "segredo" };
-
-describe("arquivos do AriiaTalk no MinIO", () => {
-  it("só considera o MinIO configurado com endereço https e as quatro informações", () => {
-    expect(mediaConfigFrom(env(full))).toEqual({ endpoint: "https://s3.exemplo.com.br", bucket: "evolution", accessKey: "chave", secretKey: "segredo", region: "us-east-1" });
-    expect(mediaConfigFrom(env({ ...full, MINIO_SECRET_KEY: "" }))).toBeNull();
-    expect(mediaConfigFrom(env({ ...full, MINIO_ENDPOINT: "http://s3.exemplo.com.br" }))).toBeNull();
-    expect(mediaConfigFrom(env({ ...full, MINIO_ENDPOINT: "https://s3.exemplo.com.br/painel" }))).toBeNull();
-  });
-
-  it("guarda só o caminho do arquivo dentro do nosso bucket, nunca o endereço temporário", () => {
-    expect(objectKeyFromUrl("http://minio:9000/evolution/inst-1/5511%40s.whatsapp.net/imageMessage/ABC.jpeg?X-Amz-Signature=x", "evolution"))
-      .toBe("inst-1/5511@s.whatsapp.net/imageMessage/ABC.jpeg");
-    expect(objectKeyFromUrl("https://evolution.s3.exemplo.com/inst/a.pdf", "evolution")).toBe("inst/a.pdf");
-    expect(objectKeyFromUrl("https://outro.com/outro-bucket/a.pdf", "evolution")).toBeNull();
-    expect(objectKeyFromUrl("https://s3.exemplo.com/evolution/../segredo", "evolution")).toBeNull();
-    expect(objectKeyFromUrl(undefined, "evolution")).toBeNull();
-  });
-
+describe("arquivos privados do AriiaTalk", () => {
+  it("usa o bucket privado solicitado", () => expect(ATTACHMENTS_BUCKET).toBe("ariiatalk-attachments"));
   it("recusa caminhos que saem da pasta", () => {
     expect(isSafeKey("a/b.jpg")).toBe(true);
     for (const bad of ["", "/a", "a/../b", "a//b", "a\\b", null]) expect(isSafeKey(bad)).toBe(false);
@@ -31,7 +13,7 @@ describe("arquivos do AriiaTalk no MinIO", () => {
 
   it("um arquivo só pode ser enviado na conversa para a qual foi carregado", () => {
     const key = uploadKey("conversa-1", "id-1", "Relatório final (v2).pdf");
-    expect(key).toBe("ariiatalk/envios/conversa-1/id-1/Relatorio_final_v2_.pdf");
+    expect(key).toBe("envios/conversa-1/id-1/Relatorio_final_v2_.pdf");
     expect(isUploadKeyOf(key, "conversa-1")).toBe(true);
     expect(isUploadKeyOf(key, "conversa-2")).toBe(false);
     expect(isUploadKeyOf("inst-1/x/imageMessage/a.jpg", "conversa-1")).toBe(false);
@@ -62,20 +44,25 @@ describe("arquivos do AriiaTalk no MinIO", () => {
     expect(evolutionMediaRequest({ ...base, mime: "audio/ogg", caption: "Ouça" }).body).toMatchObject({ mediatype: "document", caption: "Ouça" });
   });
 
-  it("gera endereço temporário estável para o mesmo instante, com prazo e nome de download", async () => {
-    const config = mediaConfigFrom(env(full))!;
-    const now = new Date("2026-12-02T16:00:00.000Z");
-    const a = await presignUrl(config, { key: "inst/a b.pdf", method: "GET", expires: 7200, downloadName: "nota fiscal.pdf", now });
-    const b = await presignUrl(config, { key: "inst/a b.pdf", method: "GET", expires: 7200, downloadName: "nota fiscal.pdf", now });
-    expect(a).toBe(b);
-    const url = new URL(a);
-    expect(url.origin + url.pathname).toBe("https://s3.exemplo.com.br/evolution/inst/a%20b.pdf");
-    expect(url.searchParams.get("X-Amz-Expires")).toBe("7200");
-    expect(url.searchParams.get("X-Amz-Date")).toBe("20261202T160000Z");
-    expect(url.searchParams.get("response-content-disposition")).toBe('attachment; filename="nota_fiscal.pdf"');
-    expect(url.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);
-    expect(a).not.toContain("segredo");
-    const put = await presignUrl(config, { key: "inst/a b.pdf", method: "PUT", expires: 7200, now });
-    expect(new URL(put).searchParams.get("X-Amz-Signature")).not.toBe(url.searchParams.get("X-Amz-Signature"));
+  it("o conteúdo repetido usa o mesmo caminho sem duplicar", () => {
+    const hash = "01".repeat(32);
+    expect(receivedKey(hash)).toBe(`recebidos/01/${hash}`);
+    expect(receivedKey(hash)).not.toBe(receivedKey("02".repeat(32)));
+  });
+  it("histórico contém só metadados, sem URLs nem caminhos privados", () => {
+    const shown = publicAttachment({ id: "a", anexo_tipo: "foto", anexo_chave: "recebidos/a", anexo_estado: "guardado", anexo_hash: "hash", anexo_miniatura: "miniatura/a", anexo_estado_em: "2026-12-03" });
+    expect(shown).toEqual({ id: "a", anexo_tipo: "foto", anexo_estado: "guardado", tem_miniatura: true });
+  });
+  it("usa a identificação de conteúdo recebida sem guardar base64", () => {
+    const hash = btoa(String.fromCharCode(...new Uint8Array(32).fill(1)));
+    expect(receivedInfo({ imageMessage: { fileSha256: hash } }).hash).toBe("01".repeat(32));
+    expect(receivedInfo({ imageMessage: { fileSha256: "AAAA" } }).hash).toBeNull();
+  });
+  it("só recupera uma importação pendente, falha ou interrompida há mais de dois minutos", () => {
+    const now = Date.parse("2026-12-03T14:00:00Z");
+    expect(importClaimable({ anexo_estado: "importando", anexo_estado_em: "2026-12-03T13:59:00Z" }, now)).toBe(false);
+    expect(importClaimable({ anexo_estado: "importando", anexo_estado_em: "2026-12-03T13:57:00Z" }, now)).toBe(true);
+    expect(importClaimable({ anexo_estado: "guardado" }, now)).toBe(false);
+    expect(importClaimable({ anexo_estado: "falha" }, now)).toBe(true);
   });
 });

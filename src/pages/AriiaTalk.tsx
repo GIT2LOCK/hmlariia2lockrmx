@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MediaCacheProvider } from "@/components/ariiatalk/MediaCacheProvider";
 import { uploadAttachment } from "@/lib/ariiatalk/media";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -267,7 +268,7 @@ export default function AriiaTalk() {
     if (!selected) return false;
     setBusy(true);
     try {
-      // The file goes from the browser straight to the server's MinIO; only its path is sent with the message.
+      // The file goes straight to private Storage; only metadata is sent with the message.
       const anexo = file ? await uploadAttachment(selected.id, file) : null;
       const data = await talk<{ message: Message }>("mensagens", { action: "send", conversa_id: selected.id, texto, resposta_mensagem_id: replyTo?.id ?? null, ...(anexo ? { anexo } : {}) });
       afterMessage({ ...data.message, anotacoes: [] });
@@ -385,7 +386,7 @@ export default function AriiaTalk() {
   }
 
   return (
-    <div className={shell}>
+    <MediaCacheProvider><div className={shell}>
       {header}
 
       {view === "contatos" && (
@@ -572,6 +573,6 @@ export default function AriiaTalk() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </div></MediaCacheProvider>
   );
 }
