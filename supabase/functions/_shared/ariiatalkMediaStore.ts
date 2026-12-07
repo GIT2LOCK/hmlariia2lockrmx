@@ -65,11 +65,9 @@ export async function importAttachment(db: Db, messageId: string, instanceName: 
   if (row.anexo_estado === "grande") return "grande";
   if (!importClaimable(row)) return "ocupado";
 
-  let claim = db.from("ariiatalk_mensagens").update({ anexo_estado: "importando", anexo_estado_em: new Date().toISOString() })
-    .eq("id", row.id).eq("anexo_estado", row.anexo_estado);
-  claim = row.anexo_estado_em ? claim.eq("anexo_estado_em", row.anexo_estado_em) : claim.is("anexo_estado_em", null);
-  const { data: claimed } = await claim.select("id");
-  if (!claimed?.length) return "ocupado";
+  const { data: claimed, error: claimError } = await db.rpc("fn_ariiatalk_claim_attachment", { _id: row.id });
+  if (claimError) { logFailure(SCOPE, "attachment_claim_failed", claimError); return "falha"; }
+  if (!claimed) return "ocupado";
 
   const finish = async (state: ImportResult, extra: Record<string, unknown> = {}) => {
     const { error } = await db.from("ariiatalk_mensagens").update({ anexo_estado: state, anexo_estado_em: new Date().toISOString(), ...extra })

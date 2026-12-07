@@ -204,6 +204,16 @@ export function ariiatalkFakeDb(seed: Tables, rpc: Options["rpc"] = {}) {
     embed: {
       ariiatalk_conversas: { ariiatalk_instancias: (row, t) => (t.ariiatalk_instancias ?? []).find((i) => i.id === row.instancia_id) ?? null },
     },
-    rpc,
+    rpc: {
+      fn_ariiatalk_claim_attachment: ({ _id }, t) => {
+        const row = (t.ariiatalk_mensagens ?? []).find(r => r.id === _id);
+        if (!row || !["pendente", "falha", "importando"].includes(row.anexo_estado)) return false;
+        const fresh = (r: Row) => r.anexo_estado === "importando" && Date.parse(r.anexo_estado_em ?? "") > Date.now() - 120000;
+        if (fresh(row) || (row.anexo_hash && t.ariiatalk_mensagens.some(r => r.id !== _id && r.anexo_hash === row.anexo_hash && fresh(r)))) return false;
+        row.anexo_estado = "importando"; row.anexo_estado_em = new Date().toISOString();
+        return true;
+      },
+      ...rpc,
+    },
   });
 }

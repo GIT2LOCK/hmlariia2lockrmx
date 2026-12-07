@@ -3941,6 +3941,7 @@ export type Database = {
           zabbix_token_z2: string
         }[]
       }
+      fn_ariiatalk_claim_attachment: { Args: { _id: string }; Returns: boolean }
       fn_ariiatalk_contadores: { Args: { _usuario_id: number }; Returns: Json }
       fn_ariiatalk_indicadores: {
         Args: {
