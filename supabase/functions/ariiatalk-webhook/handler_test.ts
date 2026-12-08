@@ -280,3 +280,19 @@ Deno.test("arquivo enviado pelo Ariia: o eco do WhatsApp confirma a mesma mensag
   assertEquals([message.status, message.evolution_message_id, message.anexo_chave], ["enviada", "ECO1", "envios/c/u/foto.jpg"]);
   assertEquals(db.files.size, 0);
 });
+
+Deno.test("mesmo arquivo em duas mensagens simultâneas: uma única busca e uma única cópia", async () => {
+  const db = db0();
+  await withWhatsApp(fileAnswer, async (calls) => {
+    await Promise.all([send(db, photo("SIM1", { fileSha256: SHA_A })), send(db, photo("SIM2", { fileSha256: SHA_A }))]);
+    assertEquals(calls.length, 1);
+    assertEquals(db.files.size, 1);
+    const pending = db.tables.ariiatalk_mensagens.find((m: any) => m.anexo_estado === "pendente");
+    if (pending) {
+      const { importAttachment } = await import("../_shared/ariiatalkMediaStore.ts");
+      assertEquals(await importAttachment(db as any, pending.id, "suporte"), "guardado");
+    }
+    assertEquals(calls.length, 1);
+    assertEquals(db.tables.ariiatalk_mensagens.map((m: any) => m.anexo_chave), [`recebidos/01/${HASH_A}`, `recebidos/01/${HASH_A}`]);
+  });
+});

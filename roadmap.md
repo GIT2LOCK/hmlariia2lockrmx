@@ -106,16 +106,12 @@
 - [x] Etapa 8: testes de acesso nas funções publicadas (9), que revelaram e fecharam uma falha — o servidor aceitava sessão forjada; agora toda sessão é confirmada antes de valer, no AriiaTalk e nos outros 18 serviços que usam a mesma validação (todos republicados).
 - [x] Etapa 8: outros módulos — 23 telas abertas como Administrador sem erro, bloqueio do AriiaTalk conferido para Viewer, Usuário e Cliente, 181 testes da tela passando.
 - [ ] Etapa 8: confirmar com login real que tudo abre normalmente depois do reforço da validação de sessão; depende de conta real.
-- [ ] Depois: nova forma de anexos, a definir com o usuário.
+- [x] Nova forma de anexos definida: Supabase Storage privado com miniaturas e abertura sob demanda.
 
-## AriiaTalk × Evolution: anexos sem passar pelo Supabase
-- [x] Auditoria: Evolution só é chamada pelo servidor, recebimento por webhook com segredo e sem mídia, duplicidade tratada, nenhum número cadastrado e nenhuma mensagem gravada ainda.
-- [ ] Aguardando o usuário: aprovar por onde os arquivos trafegam (serviço no servidor dele, sob demanda) e quem instala esse serviço.
-- [ ] Depois da aprovação: serviço de mídia sob demanda com cache, visualização na conversa, envio de anexos, fila de envio com novas tentativas progressivas sem duplicar.
 ## AriiaTalk: anexos privados no Supabase Storage
 - [x] Auditar histórico e anexos: não havia mensagens, números nem anexos cadastrados; nada removido.
 - [x] Bucket privado e metadados adicionais; importação única e miniaturas no recebimento.
-- [ ] Abertura sob demanda, URLs reutilizadas e cache de arquivos por atendente.
-- [ ] Testar imagens, vídeos, áudios, documentos e acessos de dois atendentes.
-- [ ] Implantar funções e verificar acesso, Storage e erros da prévia.
+- [x] Abertura sob demanda, URLs reutilizadas e cache de arquivos por atendente.
+- [x] Imagens, vídeos, áudios e documentos testados na tela em desktop/mobile com serviços simulados; dois atendentes e concorrência testados nos handlers.
+- [x] Funções implantadas; bucket privado e políticas conferidos; prévia sem erros.
 - [ ] Validar mensagem real com número conectado e sessão de administrador (depende do usuário).

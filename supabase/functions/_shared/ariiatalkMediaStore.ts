@@ -92,11 +92,13 @@ export async function importAttachment(db: Db, messageId: string, instanceName: 
       logFailure(SCOPE, `media_fetch_failed_${answer.status}`, { ref: row.id });
       return await finish("falha");
     }
+    // Bound allocation even when Evolution did not supply a file size in the webhook.
+    if (encoded.length > Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 256) return await finish("grande");
     const bytes = base64ToBytes(encoded);
     if (!bytes?.length) { logFailure(SCOPE, "media_decode_failed", { ref: row.id }); return await finish("falha"); }
     if (bytes.length > MAX_UPLOAD_BYTES) return await finish("grande", { anexo_tamanho: bytes.length });
 
-    const hash = row.anexo_hash ?? hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    const hash = row.anexo_hash ?? hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer)));
     const key = receivedKey(hash);
     const mime = row.anexo_mime ?? (typeof answer.data?.mimetype === "string" ? answer.data.mimetype.slice(0, 100) : "application/octet-stream");
     if (!(await storeOnce(db, key, bytes, mime))) return await finish("falha");
