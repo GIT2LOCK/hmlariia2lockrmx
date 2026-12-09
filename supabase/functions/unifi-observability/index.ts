@@ -1,4 +1,5 @@
 import { getCallerUsuario } from "../_shared/authz.ts";
+import { summarizeWanUsage, type WanUsage } from "./usage.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -47,20 +48,47 @@ Deno.serve(async (req) => {
     const metricsBySite = new Map<string, any[]>();
     for (const m of metrics) metricsBySite.set(m.siteId, m.periods ?? []);
 
+    // Real traffic per WAN comes from each console's own dashboard, reached through the Site Manager connector.
+    const histSec = duration === "24h" ? 86400 : duration === "30d" ? 2592000 : 604800;
+    const usageBySite = new Map<string, Record<string, WanUsage>>();
+    const queue = [...sites];
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      for (let s = queue.shift(); s; s = queue.shift()) {
+        try {
+          const site = encodeURIComponent(s.meta?.name || "default");
+          const r = await fetch(
+            `${BASE}/connector/consoles/${encodeURIComponent(s.hostId)}/proxy/network/v2/api/site/${site}/aggregated-dashboard?historySeconds=${histSec}&widgets=wan_activity,speed_test`,
+            { headers: { "X-API-KEY": key, Accept: "application/json" }, signal: AbortSignal.timeout(15000) },
+          );
+          if (r.ok) usageBySite.set(s.siteId, summarizeWanUsage(await r.json()));
+          else await r.body?.cancel();
+        } catch { /* unit stays without usage */ }
+      }
+    }));
+
     const rows = sites.map((s: any) => {
       const h: any = hostById.get(s.hostId);
       const rs = h?.reportedState ?? {};
       const st = s.statistics ?? {};
       const periods = metricsBySite.get(s.siteId) ?? [];
-      const wanKeys: Array<["WAN" | "WAN2", "wan" | "wan2"]> = [["WAN", "wan"], ["WAN2", "wan2"]];
-      const wans = wanKeys.map(([k, mk]) => {
+      const usage = usageBySite.get(s.siteId);
+      const keys = new Set<string>(["WAN", "WAN2"]);
+      Object.keys(st.wans ?? {}).forEach((k) => keys.add(k));
+      Object.keys(usage ?? {}).forEach((k) => keys.add(k));
+      periods.forEach((p: any) => Object.keys(p.data ?? {}).forEach((k) => keys.add(k.toUpperCase())));
+      const order = (k: string) => Number(k.replace(/\D/g, "")) || 1;
+      const wans = [...keys].filter((k) => /^WAN\d*$/.test(k)).sort((a, b) => order(a) - order(b)).map((k) => {
+        const mk = k.toLowerCase();
         const w = st.wans?.[k];
+        const us = usage?.[k];
         const pts = periods.map((p: any) => p.data?.[mk]).filter(Boolean);
-        if (!w && !pts.length) return null;
+        if (!w && !pts.length && !us) return null;
         const avg = (f: string) => pts.length ? pts.reduce((a: number, p: any) => a + (Number(p[f]) || 0), 0) / pts.length : null;
         const max = (f: string) => pts.length ? Math.max(...pts.map((p: any) => Number(p[f]) || 0)) : null;
+        // isp-metrics download/upload is the last speed test (0 = never tested on this link), not traffic.
+        const ispTest = (f: string) => { const v = max(f); return v ? v / 1000 : null; };
         return {
-          wan: k === "WAN" ? "WAN 1" : "WAN 2",
+          wan: `WAN ${order(k)}`,
           provedor: w?.ispInfo?.name || pts.find((p: any) => p.ispName)?.ispName || null,
           ip: w?.externalIp ?? null,
           portaAtiva: w?.portUp ?? null,
@@ -72,8 +100,15 @@ Deno.serve(async (req) => {
           latenciaMedia: avg("avgLatency"),
           latenciaMax: max("maxLatency"),
           perdaMedia: avg("packetLoss"),
-          downloadMaxKbps: max("download_kbps"),
-          uploadMaxKbps: max("upload_kbps"),
+          consumoMedioDownMbps: us?.mediaDownMbps ?? null,
+          consumoMedioUpMbps: us?.mediaUpMbps ?? null,
+          picoDownMbps: us?.picoDownMbps ?? null,
+          picoUpMbps: us?.picoUpMbps ?? null,
+          totalDownBytes: us?.totalDownBytes ?? null,
+          totalUpBytes: us?.totalUpBytes ?? null,
+          testeDownMbps: us?.testeDownMbps ?? ispTest("download_kbps"),
+          testeUpMbps: us?.testeUpMbps ?? ispTest("upload_kbps"),
+          testeEm: us?.testeEm ?? null,
         };
       }).filter(Boolean);
       const c = st.counts ?? {};

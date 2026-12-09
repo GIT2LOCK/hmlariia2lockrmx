@@ -15,7 +15,8 @@ interface Wan {
   wan: string; provedor: string | null; ip: string | null; portaAtiva: boolean | null; prioridade: number | null;
   problemasAtuais: number; periodosComFalha: number; downtimeSeg: number; disponibilidade: number | null;
   latenciaMedia: number | null; latenciaMax: number | null; perdaMedia: number | null;
-  downloadMaxKbps: number | null; uploadMaxKbps: number | null;
+  consumoMedioDownMbps: number | null; consumoMedioUpMbps: number | null; picoDownMbps: number | null; picoUpMbps: number | null;
+  totalDownBytes: number | null; totalUpBytes: number | null; testeDownMbps: number | null; testeUpMbps: number | null; testeEm: string | null;
 }
 interface Row {
   siteId: string; unidade: string; hostname: string | null; gateway: string | null; online: boolean | null;
@@ -24,7 +25,9 @@ interface Row {
 }
 
 const n = (v: number | null, d = 1, s = "") => (v == null ? "—" : `${v.toFixed(d)}${s}`);
-const mbps = (k: number | null) => (k == null ? "—" : `${Math.round(k / 1000)} Mbps`);
+const mb = (v: number | null) => (v == null ? "—" : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+const par = (d: number | null, u: number | null) => (d == null && u == null ? "—" : `${mb(d)} / ${mb(u)} Mbps`);
+const gb = (b: number | null) => (b == null ? "—" : `${(b / 1e9).toFixed(1)} GB`);
 const dur = (s: number) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 
 export default function UnifiObservabilidade() {
@@ -88,8 +91,8 @@ export default function UnifiObservabilidade() {
         <Info className="h-4 w-4" />
         <AlertTitle>Consumo por aplicativo e por dispositivo</AlertTitle>
         <AlertDescription>
-          A API oficial do UniFi não fornece quanto cada aplicativo (YouTube, Teams, 365) ou cada dispositivo consome.
-          Por isso esta tela mostra WAN, provedores, falhas, latência e saúde das unidades.
+          O consumo por aplicativo (YouTube, Teams, 365) e por dispositivo ainda não aparece nesta tela.
+          Aqui estão o consumo de cada link, provedores, falhas, latência e saúde das unidades.
         </AlertDescription>
       </Alert>
 
@@ -138,7 +141,7 @@ export default function UnifiObservabilidade() {
             <TableHeader><TableRow>
               <TableHead>Unidade</TableHead><TableHead>WAN</TableHead><TableHead>Provedor</TableHead><TableHead>IP público</TableHead>
               <TableHead>Disponib.</TableHead><TableHead>Falhas</TableHead><TableHead>Tempo fora</TableHead>
-              <TableHead>Latência méd/máx</TableHead><TableHead>Perda</TableHead><TableHead>Pico down/up</TableHead>
+              <TableHead>Latência méd/máx</TableHead><TableHead>Perda</TableHead><TableHead>Consumo médio down/up</TableHead><TableHead>Pico de uso down/up</TableHead><TableHead>Teste de velocidade down/up</TableHead>
               <TableHead>Clientes</TableHead><TableHead>Equip. offline</TableHead>
             </TableRow></TableHeader>
             <TableBody>
@@ -161,7 +164,9 @@ export default function UnifiObservabilidade() {
                       <TableCell>{w ? dur(w.downtimeSeg) : "—"}</TableCell>
                       <TableCell>{w ? `${n(w.latenciaMedia, 0)} / ${n(w.latenciaMax, 0)} ms` : "—"}</TableCell>
                       <TableCell>{n(w?.perdaMedia ?? null, 1, "%")}</TableCell>
-                      <TableCell>{w ? `${mbps(w.downloadMaxKbps)} / ${mbps(w.uploadMaxKbps)}` : "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap" title={w && w.totalDownBytes != null ? `Volume no período: ${gb(w.totalDownBytes)} baixados · ${gb(w.totalUpBytes)} enviados` : undefined}>{w ? par(w.consumoMedioDownMbps, w.consumoMedioUpMbps) : "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap">{w ? par(w.picoDownMbps, w.picoUpMbps) : "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap" title={w?.testeEm ? `Teste em ${new Date(w.testeEm).toLocaleString("pt-BR")}` : undefined}>{w ? par(w.testeDownMbps, w.testeUpMbps) : "—"}</TableCell>
                       {i === 0 && <TableCell rowSpan={Math.max(1, r.wans.length)} className="align-top">{r.clientesWifi} Wi‑Fi · {r.clientesCabo} cabo</TableCell>}
                       {i === 0 && <TableCell rowSpan={Math.max(1, r.wans.length)} className="align-top">{r.dispositivosOffline} de {r.dispositivos}</TableCell>}
                     </TableRow>
